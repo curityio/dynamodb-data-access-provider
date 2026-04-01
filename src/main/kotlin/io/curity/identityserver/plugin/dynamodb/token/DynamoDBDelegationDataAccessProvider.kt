@@ -19,7 +19,6 @@ import io.curity.identityserver.plugin.dynamodb.DynamoDBClient
 import io.curity.identityserver.plugin.dynamodb.DynamoDBItem
 import io.curity.identityserver.plugin.dynamodb.EnumAttribute
 import io.curity.identityserver.plugin.dynamodb.NumberLongAttribute
-import io.curity.identityserver.plugin.dynamodb.PartitionAndSortIndex
 import io.curity.identityserver.plugin.dynamodb.PartitionKey
 import io.curity.identityserver.plugin.dynamodb.PartitionOnlyIndex
 import io.curity.identityserver.plugin.dynamodb.StringAttribute
@@ -71,6 +70,7 @@ import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest
 import software.amazon.awssdk.utils.ImmutableMap
 import java.lang.IllegalArgumentException
+import java.time.Instant
 import kotlin.math.min
 
 class DynamoDBDelegationDataAccessProvider(
@@ -117,7 +117,7 @@ class DynamoDBDelegationDataAccessProvider(
         val primaryKey = PartitionKey(id)
         val ownerStatusIndex = TenantAwarePartitionAndSortIndex("owner-status-index", owner, status, tenantId)
         val authorizationCodeIndex = PartitionOnlyIndex("authorization-hash-index", authorizationCodeHash)
-        val clientStatusIndex = PartitionAndSortIndex("clientId-status-index", clientId, status)
+        val clientStatusIndex = TenantAwarePartitionAndSortIndex("clientId-status-index", clientId, status, tenantId)
 
         val queryCapabilities = TableQueryCapabilities(
             indexes = listOf(
@@ -447,11 +447,11 @@ class DynamoDBDelegationDataAccessProvider(
         } else {
             DelegationStatus.revoked
         }
-        val delegations = getByOwnerAndMaybeClient(
+        val delegationIds = getByOwnerAndMaybeClient(
             owner, null,
             statusOfDelegationsToChange, 0, MAX_UPDATABLE_DELEGATIONS + 1
-        ).toTypedArray()
-        if (delegations.size > MAX_UPDATABLE_DELEGATIONS) {
+        ).map { it.id }.toTypedArray()
+        if (delegationIds.size > MAX_UPDATABLE_DELEGATIONS) {
             _logger.debug(
                 MASK_MARKER,
                 "Unable to setStatusByOwner for '{}' because delegation counts exceeds maximum '{}'",
@@ -459,10 +459,10 @@ class DynamoDBDelegationDataAccessProvider(
             )
             return SetStatusResult.TooManyDelegations.INSTANCE
         }
-        for (startIndex in delegations.indices step DELEGATION_UPDATE_TRANSACTION_SIZE) {
-            updateDelegations(delegations, status, startIndex, DELEGATION_UPDATE_TRANSACTION_SIZE)
+        for (startIndex in delegationIds.indices step DELEGATION_UPDATE_TRANSACTION_SIZE) {
+            updateDelegations(delegationIds, status, startIndex, DELEGATION_UPDATE_TRANSACTION_SIZE)
         }
-        return SetStatusResult.Success(delegations.size.toLong())
+        return SetStatusResult.Success(delegationIds.size.toLong())
     }
 
     override fun setStatusByOwnerAndClient(owner: String, clientId: String, status: DelegationStatus): SetStatusResult {
@@ -473,11 +473,11 @@ class DynamoDBDelegationDataAccessProvider(
             DelegationStatus.revoked
         }
         // We try to get one more than the maximum
-        val delegations = getByOwnerAndMaybeClient(
+        val delegationIds = getByOwnerAndMaybeClient(
             owner, clientId,
             statusOfDelegationsToChange, 0, MAX_UPDATABLE_DELEGATIONS + 1
-        ).toTypedArray()
-        if (delegations.size > MAX_UPDATABLE_DELEGATIONS) {
+        ).map { it.id }.toTypedArray()
+        if (delegationIds.size > MAX_UPDATABLE_DELEGATIONS) {
             _logger.debug(
                 MASK_MARKER,
                 "Unable to setStatusByOwnerAndClient for owner '{}' and client '{}' " +
@@ -486,15 +486,60 @@ class DynamoDBDelegationDataAccessProvider(
             )
             return SetStatusResult.TooManyDelegations.INSTANCE
         }
-        for (startIndex in delegations.indices step DELEGATION_UPDATE_TRANSACTION_SIZE) {
+        for (startIndex in delegationIds.indices step DELEGATION_UPDATE_TRANSACTION_SIZE) {
             _logger.debug("Updating delegations, startIndex={}", startIndex)
-            updateDelegations(delegations, status, startIndex, DELEGATION_UPDATE_TRANSACTION_SIZE)
+            updateDelegations(delegationIds, status, startIndex, DELEGATION_UPDATE_TRANSACTION_SIZE)
         }
-        return SetStatusResult.Success(delegations.size.toLong())
+        return SetStatusResult.Success(delegationIds.size.toLong())
+    }
+
+    override fun revokeByClient(clientId: String, createdUntil: Instant): Long {
+        _logger.trace("revokeByClient called: clientId={}, createdUntil={}", clientId, createdUntil)
+
+        val index = DelegationTable.clientStatusIndex
+        val filterExpression =
+            "${index.filterExpression(_tenantId)} and ${DelegationTable.created.hashName} <= ${DelegationTable.created.colonName}"
+        val expressionValues = index.expressionValueMap(_tenantId, clientId, DelegationStatus.issued) +
+                DelegationTable.created.toExpressionNameValuePair(createdUntil.epochSecond)
+        val expressionNames = index.expressionNameMap + DelegationTable.created.toNamePair()
+
+        val request = QueryRequest.builder()
+            .tableName(DelegationTable.name(_configuration))
+            .indexName(index.name)
+            .keyConditionExpression(index.keyConditionExpression)
+            .filterExpression(filterExpression)
+            .expressionAttributeValues(expressionValues)
+            .expressionAttributeNames(expressionNames)
+            .projectionExpression(DelegationTable.id.name)
+            .limit(DELEGATION_UPDATE_TRANSACTION_SIZE)
+            .build()
+
+        var totalUpdated = 0L
+
+        while (true) {
+            val delegationIds = querySequence(request, _dynamoDBClient)
+                .take(DELEGATION_UPDATE_TRANSACTION_SIZE)
+                .map { DelegationTable.id.from(it) }
+                .toList()
+                .toTypedArray()
+
+            if (delegationIds.isEmpty()) {
+                break
+            }
+
+            updateDelegations(delegationIds, DelegationStatus.revoked, 0, DELEGATION_UPDATE_TRANSACTION_SIZE)
+            totalUpdated += delegationIds.size
+
+            if (delegationIds.size < DELEGATION_UPDATE_TRANSACTION_SIZE) {
+                break
+            }
+        }
+
+        return totalUpdated
     }
 
     private fun updateDelegations(
-        delegationsToUpdate: Array<Delegation>,
+        delegationIdsToUpdate: Array<String>,
         status: DelegationStatus,
         startIndex: Int,
         delegationUpdateTransactionSize: Int
@@ -502,15 +547,15 @@ class DynamoDBDelegationDataAccessProvider(
         val statusAttribute = DelegationTable.status
         val lastIndexPlusOne = min(
             startIndex + delegationUpdateTransactionSize,
-            delegationsToUpdate.size
+            delegationIdsToUpdate.size
         )
-        val transactionItems = delegationsToUpdate.slice(
+        val transactionItems = delegationIdsToUpdate.slice(
             startIndex until lastIndexPlusOne
-        ).map { delegationToUpdate ->
+        ).map { id ->
             TransactWriteItem.builder()
                 .update {
                     it.tableName(DelegationTable.name(_configuration))
-                    it.key(mapOf(DelegationTable.id.toNameValuePair(delegationToUpdate.id)))
+                    it.key(mapOf(DelegationTable.id.toNameValuePair(id)))
                     it.updateExpression("SET ${statusAttribute.hashName} = ${statusAttribute.colonName}")
                     it.expressionAttributeNames(mapOf(statusAttribute.toNamePair()))
                     it.expressionAttributeValues(mapOf(statusAttribute.toExpressionNameValuePair(status)))
