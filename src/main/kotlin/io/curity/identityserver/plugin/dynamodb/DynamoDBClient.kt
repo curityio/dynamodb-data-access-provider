@@ -39,6 +39,7 @@ import software.amazon.awssdk.core.retry.RetryPolicy
 import software.amazon.awssdk.core.retry.conditions.AndRetryCondition
 import software.amazon.awssdk.core.retry.conditions.RetryCondition
 import software.amazon.awssdk.core.retry.conditions.SdkRetryCondition
+import software.amazon.awssdk.http.apache.ApacheHttpClient
 import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.CreateTableRequest
@@ -109,8 +110,17 @@ class DynamoDBClient @JvmOverloads constructor(
                 throw IllegalStateException("DynamoDB configuration's access method is not valid")
             }
 
+        val httpClientBuilder = ApacheHttpClient.builder()
+        config.getMaxConnections().ifPresent { httpClientBuilder.maxConnections(it) }
+        config.getConnectionAcquisitionTimeout().ifPresent { httpClientBuilder.connectionAcquisitionTimeout(Duration.ofSeconds(it)) }
+        config.getConnectionTimeout().ifPresent { httpClientBuilder.connectionTimeout(Duration.ofSeconds(it)) }
+        config.getSocketTimeout().ifPresent { httpClientBuilder.socketTimeout(Duration.ofSeconds(it)) }
+        config.getConnectionMaxIdleTime().ifPresent { httpClientBuilder.connectionMaxIdleTime(Duration.ofSeconds(it)) }
+        config.getConnectionTimeToLive().ifPresent { httpClientBuilder.connectionTimeToLive(Duration.ofSeconds(it)) }
+
         val builder = DynamoDbClient.builder()
             .credentialsProvider(credentials)
+            .httpClientBuilder(httpClientBuilder)
 
         if (config.getEndpointOverride().isPresent) {
             builder.endpointOverride(URI.create(config.getEndpointOverride().get()))
