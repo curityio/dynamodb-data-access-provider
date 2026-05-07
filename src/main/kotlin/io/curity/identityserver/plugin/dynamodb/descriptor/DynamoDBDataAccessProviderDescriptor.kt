@@ -22,6 +22,7 @@ import io.curity.identityserver.plugin.dynamodb.DynamoDBDatabaseClientDataAccess
 import io.curity.identityserver.plugin.dynamodb.DynamoDBDatabaseServiceProviderDataAccessProvider
 import io.curity.identityserver.plugin.dynamodb.DynamoDBDeviceDataAccessProvider
 import io.curity.identityserver.plugin.dynamodb.DynamoDBDynamicallyRegisteredClientDataAccessProvider
+import io.curity.identityserver.plugin.dynamodb.DynamoDBPersistentJobDataAccessProvider
 import io.curity.identityserver.plugin.dynamodb.DynamoDBSecondaryIndexFeatureCheck
 import io.curity.identityserver.plugin.dynamodb.DynamoDBSessionDataAccessProvider
 import io.curity.identityserver.plugin.dynamodb.DynamoDBUserAccountDataAccessProvider
@@ -30,12 +31,12 @@ import io.curity.identityserver.plugin.dynamodb.configuration.DynamoDBDataAccess
 import io.curity.identityserver.plugin.dynamodb.token.DynamoDBDelegationDataAccessProvider
 import io.curity.identityserver.plugin.dynamodb.token.DynamoDBNonceDataAccessProvider
 import io.curity.identityserver.plugin.dynamodb.token.DynamoDBTokenDataAccessProvider
-import se.curity.identityserver.sdk.Nullable
 import se.curity.identityserver.sdk.datasource.AttributeDataAccessProvider
 import se.curity.identityserver.sdk.datasource.DatabaseClientDataAccessProvider
 import se.curity.identityserver.sdk.datasource.DatabaseServiceProviderDataAccessProvider
 import se.curity.identityserver.sdk.datasource.DelegationDataAccessProvider
 import se.curity.identityserver.sdk.datasource.NonceDataAccessProvider
+import se.curity.identityserver.sdk.datasource.PersistentJobDataAccessProvider
 import se.curity.identityserver.sdk.datasource.SessionDataAccessProvider
 import se.curity.identityserver.sdk.datasource.TokenDataAccessProvider
 import se.curity.identityserver.sdk.plugin.ManagedObject
@@ -79,6 +80,9 @@ class DynamoDBDataAccessProviderDescriptor :
 
     override fun getDatabaseServiceProviderDataAccessProvider(): Class<out DatabaseServiceProviderDataAccessProvider> =
         DynamoDBDatabaseServiceProviderDataAccessProvider::class.java
+
+    override fun getJobDataAccessProvider(): Class<out PersistentJobDataAccessProvider> =
+        DynamoDBPersistentJobDataAccessProvider::class.java
 
     override fun createManagedObject(configuration: DynamoDBDataAccessProviderConfiguration):
             Optional<out ManagedObject<DynamoDBDataAccessProviderConfiguration>> {
