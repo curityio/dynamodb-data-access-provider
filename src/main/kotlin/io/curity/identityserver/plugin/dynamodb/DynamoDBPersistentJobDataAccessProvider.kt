@@ -67,12 +67,6 @@ class DynamoDBPersistentJobDataAccessProvider(
             type,
             created
         )
-
-        /** All expression attribute name mappings for reserved keywords */
-        val allNameMappings: Map<String, String> = listOf(
-            id, task, profileId, pluginId, pluginType, attributes,
-            status, notBefore, created, started, completed, message, node, type
-        ).associate { it.toNamePair() }
     }
 
     override fun create(job: PersistentJob): PersistentJob {
