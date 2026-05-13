@@ -25,6 +25,7 @@ import io.curity.identityserver.plugin.dynamodb.DynamoDBDynamicallyRegisteredCli
 import io.curity.identityserver.plugin.dynamodb.DynamoDBSecondaryIndexFeatureCheck
 import io.curity.identityserver.plugin.dynamodb.DynamoDBSessionDataAccessProvider
 import io.curity.identityserver.plugin.dynamodb.DynamoDBUserAccountDataAccessProvider
+import io.curity.identityserver.plugin.dynamodb.DynamoDBDatabaseClientDataAccessProvider.DatabaseClientsTable
 import io.curity.identityserver.plugin.dynamodb.DynamoDBUserAccountDataAccessProvider.AccountsTable
 import io.curity.identityserver.plugin.dynamodb.configuration.DynamoDBDataAccessProviderConfiguration
 import io.curity.identityserver.plugin.dynamodb.token.DynamoDBDelegationDataAccessProvider
@@ -83,11 +84,16 @@ class DynamoDBDataAccessProviderDescriptor :
     override fun createManagedObject(configuration: DynamoDBDataAccessProviderConfiguration):
             Optional<out ManagedObject<DynamoDBDataAccessProviderConfiguration>> {
         val accountsTableName = AccountsTable.name(configuration)
+        val databaseClientsTableName = DatabaseClientsTable.name(configuration)
         val featuresToCheck = listOf(
             // Since Curity 8.0.0: two global secondary indexes were created on the curity-accounts table.
             // Presence of the userNameInitial-userName-index implies that start_with search on userName or email
             // is possible in the underlying DynamoDB database.
-            DynamoDBSecondaryIndexFeatureCheck(accountsTableName, AccountsTable.userNameInitialUserNameIndex)
+            DynamoDBSecondaryIndexFeatureCheck(accountsTableName, AccountsTable.userNameInitialUserNameIndex),
+            // Since Curity 11.3: tag-client_name_key-index was added to the curity-database-clients table.
+            // Presence of this index enables combined tag and search-term filtering in searchDatabaseClients.
+            // Run the 11.3 DynamoDB upgrade scripts to add this index to existing tables.
+            DynamoDBSecondaryIndexFeatureCheck(databaseClientsTableName, DatabaseClientsTable.tagClientNameKeyIndex)
         )
         return Optional.of(DynamoDBClient(configuration, featuresToCheck))
     }
