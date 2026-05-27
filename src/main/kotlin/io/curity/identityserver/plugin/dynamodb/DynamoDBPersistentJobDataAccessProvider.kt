@@ -392,7 +392,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         return Base64.getEncoder().encodeToString(json.toByteArray())
     }
 
-    private fun decodeCursor(cursor: String): Map<String, AttributeValue>? {
+    private fun decodeCursor(cursor: String): Map<String, AttributeValue> {
         return try {
             val decoded = String(Base64.getDecoder().decode(cursor))
             @Suppress("UNCHECKED_CAST")
@@ -406,7 +406,7 @@ class DynamoDBPersistentJobDataAccessProvider(
             }
         } catch (e: Exception) {
             _logger.warn("Invalid pagination cursor: {}", cursor, e)
-            null
+            throw IllegalArgumentException("Invalid pagination cursor", e)
         }
     }
 
