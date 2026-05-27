@@ -68,8 +68,6 @@ class DynamoDBPersistentJobDataAccessProvider(
     }
 
     override fun create(job: PersistentJob): PersistentJob {
-        validatePluginType(job.pluginImplementationType)
-
         val item = toItem(job)
         val request = PutItemRequest.builder()
             .tableName(JobsTable.name(_configuration))
@@ -414,19 +412,6 @@ class DynamoDBPersistentJobDataAccessProvider(
         private val _logger = LoggerFactory.getLogger(DynamoDBPersistentJobDataAccessProvider::class.java)
 
         private const val TYPE_VALUE = "JOB"
-        private const val PLUGIN_TYPE_MAX_LENGTH = 128
-
-        private fun validatePluginType(pluginType: String?) {
-            if (pluginType != null && pluginType.length > PLUGIN_TYPE_MAX_LENGTH) {
-                _logger.warn(
-                    "Plugin implementation type '{}' exceeds max length of {} characters",
-                    pluginType, PLUGIN_TYPE_MAX_LENGTH
-                )
-                throw IllegalArgumentException(
-                    "Plugin implementation type '$pluginType' exceeds max length of $PLUGIN_TYPE_MAX_LENGTH characters"
-                )
-            }
-        }
 
         private fun notBeforeFilterExpression(): String {
             return "attribute_not_exists(${JobsTable.notBefore.hashName}) OR ${JobsTable.notBefore.hashName} <= :notBefore"
