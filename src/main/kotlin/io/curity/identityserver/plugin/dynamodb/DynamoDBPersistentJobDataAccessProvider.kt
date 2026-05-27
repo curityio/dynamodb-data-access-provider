@@ -18,7 +18,6 @@ import se.curity.identityserver.sdk.datasource.pagination.PaginatedDataAccessRes
 import se.curity.identityserver.sdk.datasource.pagination.PaginationRequest
 import se.curity.identityserver.sdk.job.PersistentJob
 import se.curity.identityserver.sdk.job.PersistentJobAttributes
-import se.curity.identityserver.sdk.service.ServerInformation
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest
@@ -32,11 +31,10 @@ import java.util.UUID
 class DynamoDBPersistentJobDataAccessProvider(
     private val _configuration: DynamoDBDataAccessProviderConfiguration,
     private val _dynamoDBClient: DynamoDBClient,
-    serverInformation: ServerInformation
 ) : PersistentJobDataAccessProvider {
 
     private val _json = _configuration.getJsonHandler()
-    private val _nodeId = serverInformation.id
+    private val _nodeId = _configuration.getServerInformation().id
 
     object JobsTable : Table("curity-jobs") {
         val id = StringAttribute("id")
