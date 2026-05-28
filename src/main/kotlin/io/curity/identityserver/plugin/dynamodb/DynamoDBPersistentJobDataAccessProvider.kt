@@ -44,7 +44,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         val pluginId = StringAttribute("pluginId")
         val pluginType = StringAttribute("pluginType")
         val attributes = StringAttribute("attributes")
-        val status = StringAttribute("status")
+        val status = EnumAttribute.of<PersistentJob.Status>("status")
         val notBefore = NumberLongAttribute("notBefore")
         val created = NumberLongAttribute("created")
         val started = NumberLongAttribute("started")
@@ -115,7 +115,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         exclusiveStartKey: Map<String, AttributeValue>?
     ): PartialListResult {
         val exprNames = mutableMapOf(JobsTable.status.toNamePair())
-        val exprValues = mutableMapOf(JobsTable.status.toExpressionNameValuePair(status.name))
+        val exprValues = mutableMapOf(JobsTable.status.toExpressionNameValuePair(status))
 
         val builder = QueryRequest.builder()
             .tableName(JobsTable.name(_configuration))
@@ -188,7 +188,7 @@ class DynamoDBPersistentJobDataAccessProvider(
             ))
             .expressionAttributeValues(
                 mapOf(
-                    JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.CREATED.name),
+                    JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.CREATED),
                     ":notBefore" to JobsTable.notBefore.toAttrValue(notBefore.epochSecond)
                 )
             )
@@ -216,8 +216,8 @@ class DynamoDBPersistentJobDataAccessProvider(
                     ))
                     .expressionAttributeValues(
                         mapOf(
-                            JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.CREATED.name),
-                            ":newStatus" to JobsTable.status.toAttrValue(PersistentJob.Status.RUNNING.name),
+                            JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.CREATED),
+                            ":newStatus" to JobsTable.status.toAttrValue(PersistentJob.Status.RUNNING),
                             ":started" to JobsTable.started.toAttrValue(now),
                             ":node" to JobsTable.node.toAttrValue(claimToken)
                         )
@@ -257,7 +257,7 @@ class DynamoDBPersistentJobDataAccessProvider(
                 ))
                 .expressionAttributeValues(
                     mapOf(
-                        JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.COMPLETED.name),
+                        JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.COMPLETED),
                         JobsTable.completed.toExpressionNameValuePair(Instant.now().epochSecond)
                     )
                 )
@@ -290,7 +290,7 @@ class DynamoDBPersistentJobDataAccessProvider(
                 ))
                 .expressionAttributeValues(
                     mapOf(
-                        JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.CREATED.name),
+                        JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.CREATED),
                         JobsTable.attributes.toExpressionNameValuePair(_json.toJson(attributes.asMap()))
                     )
                 )
@@ -319,7 +319,7 @@ class DynamoDBPersistentJobDataAccessProvider(
             ))
             .expressionAttributeValues(
                 mapOf(
-                    JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.FAILED.name),
+                    JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.FAILED),
                     JobsTable.completed.toExpressionNameValuePair(Instant.now().epochSecond),
                     JobsTable.message.toExpressionNameValuePair(message)
                 )
@@ -337,7 +337,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         JobsTable.id.addTo(item, job.id)
         JobsTable.task.addTo(item, job.taskClassName)
         JobsTable.attributes.addTo(item, _json.toJson(job.attributes.asMap()))
-        JobsTable.status.addTo(item, job.status.name)
+        JobsTable.status.addTo(item, job.status)
 
         JobsTable.profileId.addToNullable(item, job.profileId)
         JobsTable.pluginId.addToNullable(item, job.pluginId)
@@ -360,7 +360,7 @@ class DynamoDBPersistentJobDataAccessProvider(
             JobsTable.id.from(item),
             JobsTable.task.from(item),
             PersistentJobAttributes.fromMap(attributesMap),
-            PersistentJob.Status.valueOf(JobsTable.status.from(item)),
+            JobsTable.status.from(item),
             JobsTable.profileId.optionalFrom(item),
             JobsTable.pluginId.optionalFrom(item),
             JobsTable.pluginType.optionalFrom(item),
