@@ -125,7 +125,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         if (notBefore != null) {
             builder.filterExpression(notBeforeFilterExpression())
             exprNames += JobsTable.notBefore.toNamePair()
-            exprValues[":notBefore"] = JobsTable.notBefore.toAttrValue(notBefore.epochSecond)
+            exprValues += JobsTable.notBefore.toExpressionNameValuePair(notBefore.epochSecond)
         }
 
         builder.expressionAttributeNames(exprNames)
@@ -151,8 +151,8 @@ class DynamoDBPersistentJobDataAccessProvider(
 
         if (notBefore != null) {
             val exprNames = mutableMapOf(JobsTable.notBefore.toNamePair())
-            val exprValues = mutableMapOf<String, AttributeValue>(
-                ":notBefore" to JobsTable.notBefore.toAttrValue(notBefore.epochSecond)
+            val exprValues = mutableMapOf(
+                JobsTable.notBefore.toExpressionNameValuePair(notBefore.epochSecond)
             )
             builder.filterExpression(notBeforeFilterExpression())
             builder.expressionAttributeNames(exprNames)
@@ -189,7 +189,7 @@ class DynamoDBPersistentJobDataAccessProvider(
             .expressionAttributeValues(
                 mapOf(
                     JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.CREATED),
-                    ":notBefore" to JobsTable.notBefore.toAttrValue(notBefore.epochSecond)
+                    JobsTable.notBefore.toExpressionNameValuePair(notBefore.epochSecond)
                 )
             )
             .limit(limit)
@@ -218,8 +218,8 @@ class DynamoDBPersistentJobDataAccessProvider(
                         mapOf(
                             JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.CREATED),
                             ":newStatus" to JobsTable.status.toAttrValue(PersistentJob.Status.RUNNING),
-                            ":started" to JobsTable.started.toAttrValue(now),
-                            ":node" to JobsTable.node.toAttrValue(claimToken)
+                            JobsTable.started.toExpressionNameValuePair(now),
+                            JobsTable.node.toExpressionNameValuePair(claimToken)
                         )
                     )
                     .build()
