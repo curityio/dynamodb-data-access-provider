@@ -250,12 +250,17 @@ class DynamoDBPersistentJobDataAccessProvider(
             .key(JobsTable.key(id))
 
         UpdateExpressionsBuilder().apply {
+            onlyIfExists(JobsTable.id)
             update(JobsTable.status, PersistentJob.Status.FAILED)
             update(JobsTable.completed, Instant.now().epochSecond)
             update(JobsTable.message, message)
         }.applyTo(request)
 
-        _dynamoDBClient.updateItem(request.build())
+        try {
+            _dynamoDBClient.updateItem(request.build())
+        } catch (_: ConditionalCheckFailedException) {
+            throw IllegalArgumentException("Job not found: $id")
+        }
         return getById(id)!!
     }
 
