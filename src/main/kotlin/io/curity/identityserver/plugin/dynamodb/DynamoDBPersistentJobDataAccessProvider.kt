@@ -23,6 +23,7 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest
 import software.amazon.awssdk.services.dynamodb.model.PutItemRequest
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest
+import software.amazon.awssdk.services.dynamodb.model.ScanRequest
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest
 import java.time.Instant
 import java.util.Base64
@@ -50,19 +51,12 @@ class DynamoDBPersistentJobDataAccessProvider(
         val completed = NumberLongAttribute("completed")
         val message = StringAttribute("message")
         val node = StringAttribute("node")
-        val type = StringAttribute("_type")
 
         fun key(id: String) = mapOf(this.id.toNameValuePair(id))
 
         val statusCreatedIndex = PartitionAndSortIndex(
             "status-created-index",
             status,
-            created
-        )
-
-        val typeCreatedIndex = PartitionAndSortIndex(
-            "type-created-index",
-            type,
             created
         )
     }
@@ -105,7 +99,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         val result = if (status != null) {
             queryByStatus(status, notBefore, pageSize, exclusiveStartKey)
         } else {
-            queryAllJobs(notBefore, pageSize, exclusiveStartKey)
+            scanAllJobs(notBefore, pageSize, exclusiveStartKey)
         }
 
         val jobs = result.items.map(::fromItem)
@@ -146,35 +140,35 @@ class DynamoDBPersistentJobDataAccessProvider(
         }
     }
 
-    private fun queryAllJobs(
+    private fun scanAllJobs(
         notBefore: Instant?,
         pageSize: Int,
         exclusiveStartKey: Map<String, AttributeValue>?
     ): PartialListResult {
-        val exprNames = mutableMapOf(JobsTable.type.toNamePair())
-        val exprValues = mutableMapOf(JobsTable.type.toExpressionNameValuePair(TYPE_VALUE))
-
-        val builder = QueryRequest.builder()
+        val builder = ScanRequest.builder()
             .tableName(JobsTable.name(_configuration))
-            .indexName(JobsTable.typeCreatedIndex.name)
-            .keyConditionExpression("${JobsTable.type.hashName} = ${JobsTable.type.colonName}")
+            .limit(pageSize)
 
         if (notBefore != null) {
-            builder.filterExpression(notBeforeFilterExpression())
-            exprNames += JobsTable.notBefore.toNamePair()
-            exprValues[":notBefore"] = NumberLongAttribute("notBefore").toAttrValue(notBefore.epochSecond)
-        }
-
-        builder.expressionAttributeNames(exprNames)
-        builder.expressionAttributeValues(exprValues)
-
-        return queryWithPagination(builder, pageSize, exclusiveStartKey, _dynamoDBClient) { item ->
-            mapOf(
-                JobsTable.id.toNameValuePair(JobsTable.id.from(item)),
-                JobsTable.type.toNameValuePair(TYPE_VALUE),
-                JobsTable.created.toNameValuePair(JobsTable.created.from(item))
+            val exprNames = mutableMapOf(JobsTable.notBefore.toNamePair())
+            val exprValues = mutableMapOf<String, AttributeValue>(
+                ":notBefore" to NumberLongAttribute("notBefore").toAttrValue(notBefore.epochSecond)
             )
+            builder.filterExpression(notBeforeFilterExpression())
+            builder.expressionAttributeNames(exprNames)
+            builder.expressionAttributeValues(exprValues)
         }
+
+        if (exclusiveStartKey != null) {
+            builder.exclusiveStartKey(exclusiveStartKey)
+        }
+
+        val response = _dynamoDBClient.scan(builder.build())
+        return PartialListResult(
+            response.items(),
+            if (response.hasLastEvaluatedKey() && response.lastEvaluatedKey().isNotEmpty())
+                response.lastEvaluatedKey() else null
+        )
     }
 
     override fun getAndStart(notBefore: Instant, maxJobs: Int): List<PersistentJob> {
@@ -344,7 +338,6 @@ class DynamoDBPersistentJobDataAccessProvider(
         JobsTable.task.addTo(item, job.taskClassName)
         JobsTable.attributes.addTo(item, _json.toJson(job.attributes.asMap()))
         JobsTable.status.addTo(item, job.status.name)
-        JobsTable.type.addTo(item, TYPE_VALUE)
 
         JobsTable.profileId.addToNullable(item, job.profileId)
         JobsTable.pluginId.addToNullable(item, job.pluginId)
@@ -410,8 +403,6 @@ class DynamoDBPersistentJobDataAccessProvider(
 
     companion object {
         private val _logger = LoggerFactory.getLogger(DynamoDBPersistentJobDataAccessProvider::class.java)
-
-        private const val TYPE_VALUE = "JOB"
 
         private fun notBeforeFilterExpression(): String {
             return "attribute_not_exists(${JobsTable.notBefore.hashName}) OR ${JobsTable.notBefore.hashName} <= :notBefore"
