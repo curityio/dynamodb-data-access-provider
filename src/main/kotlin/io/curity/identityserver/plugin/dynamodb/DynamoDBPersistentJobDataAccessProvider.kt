@@ -125,7 +125,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         if (notBefore != null) {
             builder.filterExpression(notBeforeFilterExpression())
             exprNames += JobsTable.notBefore.toNamePair()
-            exprValues[":notBefore"] = NumberLongAttribute("notBefore").toAttrValue(notBefore.epochSecond)
+            exprValues[":notBefore"] = JobsTable.notBefore.toAttrValue(notBefore.epochSecond)
         }
 
         builder.expressionAttributeNames(exprNames)
@@ -152,7 +152,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         if (notBefore != null) {
             val exprNames = mutableMapOf(JobsTable.notBefore.toNamePair())
             val exprValues = mutableMapOf<String, AttributeValue>(
-                ":notBefore" to NumberLongAttribute("notBefore").toAttrValue(notBefore.epochSecond)
+                ":notBefore" to JobsTable.notBefore.toAttrValue(notBefore.epochSecond)
             )
             builder.filterExpression(notBeforeFilterExpression())
             builder.expressionAttributeNames(exprNames)
@@ -189,7 +189,7 @@ class DynamoDBPersistentJobDataAccessProvider(
             .expressionAttributeValues(
                 mapOf(
                     JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.CREATED.name),
-                    ":notBefore" to NumberLongAttribute("notBefore").toAttrValue(notBefore.epochSecond)
+                    ":notBefore" to JobsTable.notBefore.toAttrValue(notBefore.epochSecond)
                 )
             )
             .limit(limit)
@@ -217,9 +217,9 @@ class DynamoDBPersistentJobDataAccessProvider(
                     .expressionAttributeValues(
                         mapOf(
                             JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.CREATED.name),
-                            ":newStatus" to StringAttribute("newStatus").toAttrValue(PersistentJob.Status.RUNNING.name),
-                            ":started" to NumberLongAttribute("started").toAttrValue(now),
-                            ":node" to StringAttribute("node").toAttrValue(claimToken)
+                            ":newStatus" to JobsTable.status.toAttrValue(PersistentJob.Status.RUNNING.name),
+                            ":started" to JobsTable.started.toAttrValue(now),
+                            ":node" to JobsTable.node.toAttrValue(claimToken)
                         )
                     )
                     .build()
