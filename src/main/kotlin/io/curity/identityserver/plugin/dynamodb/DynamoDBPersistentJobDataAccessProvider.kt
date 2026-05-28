@@ -12,6 +12,7 @@
 package io.curity.identityserver.plugin.dynamodb
 
 import io.curity.identityserver.plugin.dynamodb.configuration.DynamoDBDataAccessProviderConfiguration
+import io.curity.identityserver.plugin.dynamodb.query.QueryHelper
 import org.slf4j.LoggerFactory
 import se.curity.identityserver.sdk.datasource.PersistentJobDataAccessProvider
 import se.curity.identityserver.sdk.datasource.pagination.PaginatedDataAccessResult
@@ -26,7 +27,6 @@ import software.amazon.awssdk.services.dynamodb.model.QueryRequest
 import software.amazon.awssdk.services.dynamodb.model.ScanRequest
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest
 import java.time.Instant
-import java.util.Base64
 import java.util.UUID
 
 class DynamoDBPersistentJobDataAccessProvider(
@@ -89,28 +89,26 @@ class DynamoDBPersistentJobDataAccessProvider(
 
     override fun get(
         status: PersistentJob.Status?,
-        notBefore: Instant?,
         pagination: PaginationRequest?
     ): PaginatedDataAccessResult<PersistentJob> {
         val pageSize = pagination?.count?.coerceAtMost(MAXIMUM_PAGE_SIZE) ?: DEFAULT_PAGE_SIZE
 
-        val exclusiveStartKey = pagination?.cursor?.let { decodeCursor(it) }
+        val exclusiveStartKey = pagination?.cursor?.let { QueryHelper.getExclusiveStartKey(_json, it) }
 
         val result = if (status != null) {
-            queryByStatus(status, notBefore, pageSize, exclusiveStartKey)
+            queryByStatus(status, pageSize, exclusiveStartKey)
         } else {
-            scanAllJobs(notBefore, pageSize, exclusiveStartKey)
+            scanAllJobs(pageSize, exclusiveStartKey)
         }
 
         val jobs = result.items.map(::fromItem)
-        val nextCursor = result.lastEvaluationKey?.let { encodeCursor(it) }
+        val nextCursor = QueryHelper.getEncodedCursor(_json, result.lastEvaluationKey)
 
         return PaginatedDataAccessResult(jobs, nextCursor)
     }
 
     private fun queryByStatus(
         status: PersistentJob.Status,
-        notBefore: Instant?,
         pageSize: Int,
         exclusiveStartKey: Map<String, AttributeValue>?
     ): PartialListResult {
@@ -122,11 +120,6 @@ class DynamoDBPersistentJobDataAccessProvider(
             .indexName(JobsTable.statusCreatedIndex.name)
             .keyConditionExpression("${JobsTable.status.hashName} = ${JobsTable.status.colonName}")
 
-        if (notBefore != null) {
-            builder.filterExpression(notBeforeFilterExpression())
-            exprNames += JobsTable.notBefore.toNamePair()
-            exprValues += JobsTable.notBefore.toExpressionNameValuePair(notBefore.epochSecond)
-        }
 
         builder.expressionAttributeNames(exprNames)
         builder.expressionAttributeValues(exprValues)
@@ -141,7 +134,6 @@ class DynamoDBPersistentJobDataAccessProvider(
     }
 
     private fun scanAllJobs(
-        notBefore: Instant?,
         pageSize: Int,
         exclusiveStartKey: Map<String, AttributeValue>?
     ): PartialListResult {
@@ -149,15 +141,6 @@ class DynamoDBPersistentJobDataAccessProvider(
             .tableName(JobsTable.name(_configuration))
             .limit(pageSize)
 
-        if (notBefore != null) {
-            val exprNames = mutableMapOf(JobsTable.notBefore.toNamePair())
-            val exprValues = mutableMapOf(
-                JobsTable.notBefore.toExpressionNameValuePair(notBefore.epochSecond)
-            )
-            builder.filterExpression(notBeforeFilterExpression())
-            builder.expressionAttributeNames(exprNames)
-            builder.expressionAttributeValues(exprValues)
-        }
 
         if (exclusiveStartKey != null) {
             builder.exclusiveStartKey(exclusiveStartKey)
@@ -372,34 +355,6 @@ class DynamoDBPersistentJobDataAccessProvider(
         )
     }
 
-    // -- Cursor helpers --
-
-    private fun encodeCursor(lastEvaluatedKey: Map<String, AttributeValue>): String {
-        val cursorMap = mutableMapOf<String, String>()
-        for ((key, value) in lastEvaluatedKey) {
-            cursorMap[key] = if (value.s() != null) "S:${value.s()}" else "N:${value.n()}"
-        }
-        val json = _json.toJson(cursorMap)
-        return Base64.getEncoder().encodeToString(json.toByteArray())
-    }
-
-    private fun decodeCursor(cursor: String): Map<String, AttributeValue> {
-        return try {
-            val decoded = String(Base64.getDecoder().decode(cursor))
-            @Suppress("UNCHECKED_CAST")
-            val map = _json.fromJson(decoded) as Map<String, String>
-            map.mapValues { (_, v) ->
-                if (v.startsWith("S:")) {
-                    AttributeValue.builder().s(v.substring(2)).build()
-                } else {
-                    AttributeValue.builder().n(v.substring(2)).build()
-                }
-            }
-        } catch (e: Exception) {
-            _logger.warn("Invalid pagination cursor: {}", cursor, e)
-            throw IllegalArgumentException("Invalid pagination cursor", e)
-        }
-    }
 
     companion object {
         private val _logger = LoggerFactory.getLogger(DynamoDBPersistentJobDataAccessProvider::class.java)
