@@ -50,6 +50,11 @@ class UpdateExpressionsBuilder {
         _attributeNames[attribute.hashName] = attribute.name
     }
 
+    fun <T> remove(attribute: DynamoDBAttribute<T>) {
+        _attributesToRemoveFromItem.add(attribute.hashName)
+        _attributeNames[attribute.hashName] = attribute.name
+    }
+
     fun <T> onlyIfExists(keyAttribute: DynamoDBAttribute<T>) {
         _conditionExpressionParts.add("attribute_exists(${keyAttribute.name})")
     }

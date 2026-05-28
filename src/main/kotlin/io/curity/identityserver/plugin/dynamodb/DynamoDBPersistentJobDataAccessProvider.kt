@@ -182,25 +182,14 @@ class DynamoDBPersistentJobDataAccessProvider(
                 val request = UpdateItemRequest.builder()
                     .tableName(JobsTable.name(_configuration))
                     .key(JobsTable.key(jobId))
-                    .conditionExpression("${JobsTable.status.hashName} = ${JobsTable.status.colonName}")
-                    .updateExpression(
-                        "SET ${JobsTable.status.hashName} = :newStatus, " +
-                                "${JobsTable.started.hashName} = :started"
-                    )
-                    .expressionAttributeNames(mapOf(
-                        JobsTable.status.toNamePair(),
-                        JobsTable.started.toNamePair()
-                    ))
-                    .expressionAttributeValues(
-                        mapOf(
-                            JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.CREATED),
-                            ":newStatus" to JobsTable.status.toAttrValue(PersistentJob.Status.RUNNING),
-                            JobsTable.started.toExpressionNameValuePair(now)
-                        )
-                    )
-                    .build()
 
-                _dynamoDBClient.updateItem(request)
+                UpdateExpressionsBuilder().apply {
+                    onlyIf(JobsTable.status, PersistentJob.Status.CREATED)
+                    update(JobsTable.status, PersistentJob.Status.RUNNING)
+                    update(JobsTable.started, now)
+                }.applyTo(request)
+
+                _dynamoDBClient.updateItem(request.build())
 
                 // Fetch the updated item
                 val updated = getById(jobId)
@@ -211,7 +200,6 @@ class DynamoDBPersistentJobDataAccessProvider(
                 // Another node claimed this job, skip
                 _logger.debug("Job {} was already claimed by another node", jobId)
             }
-            if (jobs.size >= limit) break
         }
         return jobs
     }
@@ -221,25 +209,14 @@ class DynamoDBPersistentJobDataAccessProvider(
             val request = UpdateItemRequest.builder()
                 .tableName(JobsTable.name(_configuration))
                 .key(JobsTable.key(id))
-                .conditionExpression("attribute_exists(${JobsTable.id.hashName})")
-                .updateExpression(
-                    "SET ${JobsTable.status.hashName} = ${JobsTable.status.colonName}, " +
-                            "${JobsTable.completed.hashName} = ${JobsTable.completed.colonName}"
-                )
-                .expressionAttributeNames(mapOf(
-                    JobsTable.id.toNamePair(),
-                    JobsTable.status.toNamePair(),
-                    JobsTable.completed.toNamePair()
-                ))
-                .expressionAttributeValues(
-                    mapOf(
-                        JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.COMPLETED),
-                        JobsTable.completed.toExpressionNameValuePair(Instant.now().epochSecond)
-                    )
-                )
-                .build()
 
-            _dynamoDBClient.updateItem(request)
+            UpdateExpressionsBuilder().apply {
+                onlyIfExists(JobsTable.id)
+                update(JobsTable.status, PersistentJob.Status.COMPLETED)
+                update(JobsTable.completed, Instant.now().epochSecond)
+            }.applyTo(request)
+
+            _dynamoDBClient.updateItem(request.build())
             true
         } catch (_: ConditionalCheckFailedException) {
             false
@@ -251,28 +228,16 @@ class DynamoDBPersistentJobDataAccessProvider(
             val request = UpdateItemRequest.builder()
                 .tableName(JobsTable.name(_configuration))
                 .key(JobsTable.key(id))
-                .conditionExpression("attribute_exists(${JobsTable.id.hashName})")
-                .updateExpression(
-                    "SET ${JobsTable.status.hashName} = ${JobsTable.status.colonName}, " +
-                            "${JobsTable.attributes.hashName} = ${JobsTable.attributes.colonName} " +
-                            "REMOVE ${JobsTable.started.hashName}, ${JobsTable.completed.hashName}"
-                )
-                .expressionAttributeNames(mapOf(
-                    JobsTable.id.toNamePair(),
-                    JobsTable.status.toNamePair(),
-                    JobsTable.attributes.toNamePair(),
-                    JobsTable.started.toNamePair(),
-                    JobsTable.completed.toNamePair()
-                ))
-                .expressionAttributeValues(
-                    mapOf(
-                        JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.CREATED),
-                        JobsTable.attributes.toExpressionNameValuePair(_json.toJson(attributes.asMap()))
-                    )
-                )
-                .build()
 
-            _dynamoDBClient.updateItem(request)
+            UpdateExpressionsBuilder().apply {
+                onlyIfExists(JobsTable.id)
+                update(JobsTable.status, PersistentJob.Status.CREATED)
+                update(JobsTable.attributes, _json.toJson(attributes.asMap()))
+                remove(JobsTable.started)
+                remove(JobsTable.completed)
+            }.applyTo(request)
+
+            _dynamoDBClient.updateItem(request.build())
             true
         } catch (_: ConditionalCheckFailedException) {
             false
@@ -283,26 +248,14 @@ class DynamoDBPersistentJobDataAccessProvider(
         val request = UpdateItemRequest.builder()
             .tableName(JobsTable.name(_configuration))
             .key(JobsTable.key(id))
-            .updateExpression(
-                "SET ${JobsTable.status.hashName} = ${JobsTable.status.colonName}, " +
-                        "${JobsTable.completed.hashName} = ${JobsTable.completed.colonName}, " +
-                        "${JobsTable.message.hashName} = ${JobsTable.message.colonName}"
-            )
-            .expressionAttributeNames(mapOf(
-                JobsTable.status.toNamePair(),
-                JobsTable.completed.toNamePair(),
-                JobsTable.message.toNamePair()
-            ))
-            .expressionAttributeValues(
-                mapOf(
-                    JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.FAILED),
-                    JobsTable.completed.toExpressionNameValuePair(Instant.now().epochSecond),
-                    JobsTable.message.toExpressionNameValuePair(message)
-                )
-            )
-            .build()
 
-        _dynamoDBClient.updateItem(request)
+        UpdateExpressionsBuilder().apply {
+            update(JobsTable.status, PersistentJob.Status.FAILED)
+            update(JobsTable.completed, Instant.now().epochSecond)
+            update(JobsTable.message, message)
+        }.applyTo(request)
+
+        _dynamoDBClient.updateItem(request.build())
         return getById(id)!!
     }
 
