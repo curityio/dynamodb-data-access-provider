@@ -27,7 +27,6 @@ import software.amazon.awssdk.services.dynamodb.model.QueryRequest
 import software.amazon.awssdk.services.dynamodb.model.ScanRequest
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest
 import java.time.Instant
-import java.util.UUID
 
 class DynamoDBPersistentJobDataAccessProvider(
     private val _configuration: DynamoDBDataAccessProviderConfiguration,
@@ -35,7 +34,6 @@ class DynamoDBPersistentJobDataAccessProvider(
 ) : PersistentJobDataAccessProvider {
 
     private val _json = _configuration.getJsonHandler()
-    private val _nodeId = _configuration.getServerInformation().id
 
     object JobsTable : Table("curity-jobs") {
         val id = StringAttribute("id")
@@ -50,7 +48,6 @@ class DynamoDBPersistentJobDataAccessProvider(
         val started = NumberLongAttribute("started")
         val completed = NumberLongAttribute("completed")
         val message = StringAttribute("message")
-        val node = StringAttribute("node")
 
         fun key(id: String) = mapOf(this.id.toNameValuePair(id))
 
@@ -156,7 +153,6 @@ class DynamoDBPersistentJobDataAccessProvider(
 
     override fun getAndStart(notBefore: Instant, maxJobs: Int): List<PersistentJob> {
         val limit = maxJobs.coerceAtMost(MAXIMUM_PAGE_SIZE)
-        val claimToken = "$_nodeId:${UUID.randomUUID()}"
         val now = Instant.now().epochSecond
 
         // Query GSI for CREATED jobs
@@ -189,20 +185,17 @@ class DynamoDBPersistentJobDataAccessProvider(
                     .conditionExpression("${JobsTable.status.hashName} = ${JobsTable.status.colonName}")
                     .updateExpression(
                         "SET ${JobsTable.status.hashName} = :newStatus, " +
-                                "${JobsTable.started.hashName} = :started, " +
-                                "${JobsTable.node.hashName} = :node"
+                                "${JobsTable.started.hashName} = :started"
                     )
                     .expressionAttributeNames(mapOf(
                         JobsTable.status.toNamePair(),
-                        JobsTable.started.toNamePair(),
-                        JobsTable.node.toNamePair()
+                        JobsTable.started.toNamePair()
                     ))
                     .expressionAttributeValues(
                         mapOf(
                             JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.CREATED),
                             ":newStatus" to JobsTable.status.toAttrValue(PersistentJob.Status.RUNNING),
-                            JobsTable.started.toExpressionNameValuePair(now),
-                            JobsTable.node.toExpressionNameValuePair(claimToken)
+                            JobsTable.started.toExpressionNameValuePair(now)
                         )
                     )
                     .build()
