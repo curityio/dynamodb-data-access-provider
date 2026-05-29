@@ -783,7 +783,7 @@ class DynamoDBDatabaseClientDataAccessProvider(
         }
 
         // resolve partition key
-            partitionKeyCondition = partitionKeyCondition ?: BinaryAttributeExpression(profileIdAttribute, Eq, profileId)
+        partitionKeyCondition = partitionKeyCondition ?: BinaryAttributeExpression(profileIdAttribute, Eq, profileId)
 
         // if no sorting is present take the default which is by client name
         sortIndexAttribute = (sortIndexAttribute ?: DatabaseClientsTable.clientName).let {
