@@ -71,6 +71,7 @@ import software.amazon.awssdk.services.sts.model.AssumeRoleResponse
 import software.amazon.awssdk.services.sts.model.Credentials
 import java.net.URI
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 
 
 class DynamoDBClient @JvmOverloads constructor(
@@ -81,11 +82,22 @@ class DynamoDBClient @JvmOverloads constructor(
     private val client = createClient()
 
     /**
-     * Stores all features which have been explicitly checked and not found.
+     * Retained so optional features whose backing schema was absent at startup can be re-checked
+     * later via [supportsFeatureWithRefresh] — e.g. once an upgrade script has added a GSI to an
+     * existing deployment.
      */
-    private val unsupportedFeatures: Set<String> = featuresToCheck.map {
-        it.featureId() to it.checkFeature(client)
-    }.filter { !it.second }.map { it.first }.toSet()
+    private val featureChecksById: Map<String, DynamoDBSchemaFeatureCheck> =
+        featuresToCheck.associateBy { it.featureId() }
+
+    /**
+     * Features which have been explicitly checked and not found. Mutable so a feature can be
+     * promoted from "unsupported" to "supported" at runtime (see [supportsFeatureWithRefresh]).
+     */
+    private val unsupportedFeatures: MutableSet<String> = ConcurrentHashMap.newKeySet<String>().apply {
+        featuresToCheck.forEach { check ->
+            if (!check.checkFeature(client)) add(check.featureId())
+        }
+    }
 
     private fun createClient(): DynamoDbClient {
         val accessMethod = config.getDynamodbAccessMethod()
@@ -267,6 +279,27 @@ class DynamoDBClient @JvmOverloads constructor(
      * provided in the constructor and for which the check failed.
      */
     fun supportsFeature(featureId: String): Boolean = !unsupportedFeatures.contains(featureId)
+
+    /**
+     * Returns true if the feature is supported, performing a fresh check when the cached value is
+     * "unsupported". This should be used for optional features that can be enabled on an existing deployment
+     * at runtime (e.g. a GSI added by an upgrade script without restarting the server) so the new
+     * capability is picked up automatically.
+     *
+     * Fast path (feature already known to be supported) is identical to [supportsFeature]. The
+     * slow path is only paid until the underlying check succeeds, at which point the cache is
+     * promoted and subsequent calls are fast.
+     */
+    fun supportsFeatureWithRefresh(featureId: String): Boolean {
+        if (featureId !in unsupportedFeatures) return true
+        val check = featureChecksById[featureId] ?: return true
+        return if (check.checkFeature(client)) {
+            unsupportedFeatures.remove(featureId)
+            true
+        } else {
+            false
+        }
+    }
 
     fun transactionWriteItems(request: TransactWriteItemsRequest): TransactWriteItemsResponse =
         client.call { transactWriteItems(request) }
