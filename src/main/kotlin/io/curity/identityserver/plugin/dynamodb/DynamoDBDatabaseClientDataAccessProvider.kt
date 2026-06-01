@@ -348,6 +348,15 @@ class DynamoDBDatabaseClientDataAccessProvider(
                     DatabaseClientsTable.tagKey.toAttrValue(
                         DatabaseClientsTable.tagKeyFor(profileId, ""))
                 ).takeIf { attributes.tags.isNullOrEmpty() },
+                // For untagged clients also project the main item into tag-client_name_key-index
+                // (PK=tagKey="{profileId}#", SK=tagClientNameKey) so that combined searchTerms + empty
+                // tags queries can find them. Mirrors secondaryItemAttributes for tagged items.
+                Pair(
+                    DatabaseClientsTable.tagClientNameKey.name,
+                    DatabaseClientsTable.tagClientNameKey.toAttrValue(
+                        DatabaseClientsTable.clientNameKeyFor(profileId, attributes.name)
+                    )
+                ).takeIf { attributes.tags.isNullOrEmpty() && attributes.name.isNotEmpty() },
             ).toMap(),
             transactionItems,
             writeConditionExpression
@@ -450,6 +459,15 @@ class DynamoDBDatabaseClientDataAccessProvider(
                         DatabaseClientsTable.tagKeyFor(profileId, "")
                     )
                 ).takeIf { attributes.tags.isNullOrEmpty() },
+                // For untagged clients also project the main item into tag-client_name_key-index
+                // (PK=tagKey="{profileId}#", SK=tagClientNameKey) so that combined searchTerms + empty
+                // tags queries can find them. Mirrors secondaryItemAttributes for tagged items.
+                Pair(
+                    DatabaseClientsTable.tagClientNameKey.name,
+                    DatabaseClientsTable.tagClientNameKey.toAttrValue(
+                        DatabaseClientsTable.clientNameKeyFor(profileId, attributes.name)
+                    )
+                ).takeIf { attributes.tags.isNullOrEmpty() && attributes.name.isNotEmpty() },
             ).toMap(),
             null,
             // Override commonItem by adding configuration references for the main item only
@@ -752,7 +770,7 @@ class DynamoDBDatabaseClientDataAccessProvider(
                     DatabaseClientsTable.clientNameKey, Eq,
                     DatabaseClientsTable.clientNameKeyFor(profileId, it)
                 )
-            } else if (partitionKeyCondition!!.attribute == DatabaseClientsTable.tagKey) {
+            } else if (partitionKeyCondition.attribute == DatabaseClientsTable.tagKey) {
                 // Combined tags + clientName filtering. clientName cannot be both the sort key of
                 // tag-client_name-index AND in the filter expression, so route the query through
                 // tag-client_name_key-index instead (PK=tagKey, SK=tagClientNameKey). clientName is
