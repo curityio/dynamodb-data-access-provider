@@ -24,7 +24,6 @@ import se.curity.identityserver.sdk.config.annotation.Name
 import se.curity.identityserver.sdk.config.annotation.RangeConstraint
 import se.curity.identityserver.sdk.service.ExceptionFactory
 import se.curity.identityserver.sdk.service.Json
-import se.curity.identityserver.sdk.service.ServerInformation
 import se.curity.identityserver.sdk.service.authentication.TenantId
 import java.util.Optional
 
@@ -182,6 +181,4 @@ interface DynamoDBDataAccessProviderConfiguration : Configuration {
     fun getJsonHandler(): Json
 
     fun getTenantId(): TenantId
-
-    fun getServerInformation(): ServerInformation
 }

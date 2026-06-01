@@ -84,7 +84,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         return fromItem(response.item())
     }
 
-    override fun get(
+    fun get(
         status: PersistentJob.Status?,
         pagination: PaginationRequest?
     ): PaginatedDataAccessResult<PersistentJob> {
