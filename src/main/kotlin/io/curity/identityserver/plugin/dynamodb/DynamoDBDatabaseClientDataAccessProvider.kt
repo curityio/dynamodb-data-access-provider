@@ -273,8 +273,12 @@ class DynamoDBDatabaseClientDataAccessProvider(
                 DatabaseClientAttributesHelper.ATTRIBUTES to attributes,
             )
         ) {
-            override fun getGsiCount() = 6
-            override fun getLsiCount() = 3
+            private val TABLE_PARTITION_ATTR = profileId
+
+            override fun getGsiCount() = indexes.count { it.partitionAttribute != TABLE_PARTITION_ATTR  }
+
+            // minus - 1 to ignore the tables main index
+            override fun getLsiCount() = indexes.count { it.partitionAttribute == TABLE_PARTITION_ATTR  } - 1
         }
 
         // Return primary key for provided values
