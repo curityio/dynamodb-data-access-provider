@@ -15,6 +15,8 @@ import io.curity.identityserver.plugin.dynamodb.configuration.DynamoDBDataAccess
 import io.curity.identityserver.plugin.dynamodb.query.QueryHelper
 import org.slf4j.LoggerFactory
 import se.curity.identityserver.sdk.datasource.PersistentJobDataAccessProvider
+import se.curity.identityserver.sdk.datasource.db.TableCapabilities
+import se.curity.identityserver.sdk.datasource.errors.DataSourceCapabilityException
 import se.curity.identityserver.sdk.datasource.pagination.PaginatedDataAccessResult
 import se.curity.identityserver.sdk.datasource.pagination.PaginationRequest
 import se.curity.identityserver.sdk.job.PersistentJob
@@ -24,6 +26,7 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest
 import software.amazon.awssdk.services.dynamodb.model.PutItemRequest
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest
+import software.amazon.awssdk.services.dynamodb.model.ResourceNotFoundException
 import software.amazon.awssdk.services.dynamodb.model.ScanRequest
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest
 import java.time.Instant
@@ -173,7 +176,20 @@ class DynamoDBPersistentJobDataAccessProvider(
             )
             .limit(limit)
 
-        val candidates = querySequence(queryBuilder.build(), _dynamoDBClient).take(limit).toList()
+        val candidates = try {
+            querySequence(queryBuilder.build(), _dynamoDBClient).take(limit).toList()
+        } catch (e: Exception) {
+            if (isMissingTableException(e)) {
+                // Throw a DataSourceCapabilityException with whatever missing table capability, to notify
+                // the caller this data source does not support Persistent Jobs.
+                // This code is temporary and should be removed when Persistent Jobs is not opt-in anymore.
+                throw DataSourceCapabilityException(
+                    TableCapabilities.TableCapability.SORTING,
+                    "Datasource does not support Persistent Jobs because \"jobs\" table is missing"
+                )
+            }
+            throw e
+        }
 
         val jobs = mutableListOf<PersistentJob>()
         for (candidate in candidates) {
@@ -313,6 +329,24 @@ class DynamoDBPersistentJobDataAccessProvider(
         private fun notBeforeFilterExpression(): String {
             return "attribute_not_exists(${JobsTable.notBefore.hashName}) OR ${JobsTable.notBefore.hashName} <= :notBefore"
         }
+
+        /**
+         * Checks whether the given exception was caused by a missing DynamoDB table.
+         * The underlying [ResourceNotFoundException] is wrapped (e.g. in an
+         * ExternalServiceFailedCommunicationAlarmException by [DynamoDBClient]), so the whole
+         * cause chain has to be walked.
+         */
+        private fun isMissingTableException(exception: Throwable): Boolean {
+            var cause: Throwable? = exception
+            while (cause != null) {
+                if (cause is ResourceNotFoundException) {
+                    return true
+                }
+
+                cause = cause.cause
+            }
+
+            return false
+        }
     }
 }
-
