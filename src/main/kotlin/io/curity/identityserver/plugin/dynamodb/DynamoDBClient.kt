@@ -308,25 +308,14 @@ class DynamoDBClient @JvmOverloads constructor(
         try {
             return block()
         } catch (e: DynamoDbException) {
-            when {
-                e.awsErrorDetails()?.errorCode() == "ConditionalCheckFailedException" -> throw e
-                e.awsErrorDetails()
-                    ?.errorCode() == "UnrecognizedClientException" -> throw ExternalServiceFailedAuthenticationAlarmException(
-                    config.id(),
-                    e
-                )
-
-                e.statusCode() >= 500 -> throw ExternalServiceFailedConnectionAlarmException(config.id(), e)
-                else -> throw ExternalServiceFailedCommunicationAlarmException(config.id(), e)
+            // A failed conditional check is used for optimistic concurrency control and is handled by the
+            // caller, so the original exception is propagated unchanged.
+            if (e.awsErrorDetails()?.errorCode() == "ConditionalCheckFailedException") {
+                throw e
             }
-        } catch (e: SdkClientException) {
-            if (e.cause is HttpHostConnectException) {
-                throw ExternalServiceFailedConnectionAlarmException(config.id(), e)
-            }
-            // Not really sure what the cause is, so let's classify it as a communication issue
-            throw ExternalServiceFailedCommunicationAlarmException(config.id(), e)
+            throw sanitizedAlarmException(config.id(), e)
         } catch (e: SdkException) {
-            throw ExternalServiceFailedCommunicationAlarmException(config.id(), e)
+            throw sanitizedAlarmException(config.id(), e)
         }
     }
 
@@ -336,5 +325,33 @@ class DynamoDBClient @JvmOverloads constructor(
 
     companion object {
         val logger: Logger = LoggerFactory.getLogger(DynamoDBClient::class.java)
+
+        /**
+         * When an OAuth profile exposes detailed error messages, the root cause's message is rendered into the
+         * HTTP response body; carrying the AWS exception there leaks the data store name, AWS error
+         * codes, request-correlation ids and internal limits
+         */
+        internal fun sanitizedAlarmException(pluginId: String, exception: SdkException): RuntimeException =
+            when (exception) {
+                is DynamoDbException if exception.awsErrorDetails()?.errorCode() == "UnrecognizedClientException" -> {
+                    logger.warn("DynamoDB authentication failure (requestId={})", exception.requestId(), exception)
+                    ExternalServiceFailedAuthenticationAlarmException(pluginId, SanitizedDataSourceException())
+                }
+
+                is DynamoDbException if exception.statusCode() >= 500 -> {
+                    logger.warn("DynamoDB connection failure (requestId={})", exception.requestId(), exception)
+                    ExternalServiceFailedConnectionAlarmException(pluginId, SanitizedDataSourceException())
+                }
+
+                is SdkClientException if exception.cause is HttpHostConnectException -> {
+                    logger.warn("DynamoDB connection failure", exception)
+                    ExternalServiceFailedConnectionAlarmException(pluginId, SanitizedDataSourceException())
+                }
+
+                else -> {
+                    logger.warn("DynamoDB failure", exception)
+                    ExternalServiceFailedCommunicationAlarmException(pluginId, SanitizedDataSourceException())
+                }
+            }
     }
 }
