@@ -146,9 +146,9 @@ class UpdateBuilderWithMultipleUniquenessConstraints(
 
     private fun primaryKey(keyValue: String): Map<String, AttributeValue> =
         if (_skAttribute == null || _pkValue == null) {
-            mapOf(_pkAttribute.toNameValuePair(keyValue))
+            primaryKeyOf(_pkAttribute.toNameValuePair(keyValue))
         } else {
-            mapOf(_pkAttribute.toNameValuePair(_pkValue), _skAttribute.toNameValuePair(keyValue))
+            primaryKeyOf(_pkAttribute.toNameValuePair(_pkValue), _skAttribute.toNameValuePair(keyValue))
         }
 
     private fun keySet(keyValue: String): Set<Pair<String, AttributeValue>> =

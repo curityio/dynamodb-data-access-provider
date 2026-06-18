@@ -36,7 +36,7 @@ class DynamoDBAttributeDataAccessProvider(
     override fun getAttributes(subject: String): AttributeTableView {
         val accountQuery = GetItemRequest.builder()
             .tableName(AccountsTable.name(_configuration))
-            .key(mapOf(AccountsTable.pk.uniqueKeyEntryFor(AccountsTable.userName, _tenantId, subject)))
+            .key(primaryKeyOf(AccountsTable.pk.uniqueKeyEntryFor(AccountsTable.userName, _tenantId, subject)))
             .build()
 
         val accountQueryResult = _dynamoDBClient.getItem(accountQuery)

@@ -1007,7 +1007,7 @@ class DynamoDBUserAccountDataAccessProvider(
     ): AccountAttributes? {
         val request = GetItemRequest.builder()
             .tableName(LinksTable.name(_configuration))
-            .key(mapOf(LinksTable.pk.toNameValuePair(_tenantId, foreignAccountId, foreignDomainName)))
+            .key(primaryKeyOf(LinksTable.pk.toNameValuePair(_tenantId, foreignAccountId, foreignDomainName)))
             .consistentRead(true)
             .build()
 
@@ -1040,7 +1040,7 @@ class DynamoDBUserAccountDataAccessProvider(
     ): Boolean {
         val request = DeleteItemRequest.builder()
             .tableName(LinksTable.name(_configuration))
-            .key(mapOf(LinksTable.pk.toNameValuePair(_tenantId, foreignAccountId, foreignDomainName)))
+            .key(primaryKeyOf(LinksTable.pk.toNameValuePair(_tenantId, foreignAccountId, foreignDomainName)))
             .conditionExpression(
                 "${LinksTable.localAccountId.name} = ${LinksTable.localAccountId.colonName} AND "
                         + "${LinksTable.linkingAccountManager.name} = ${LinksTable.linkingAccountManager.colonName}"
@@ -1444,9 +1444,8 @@ class DynamoDBUserAccountDataAccessProvider(
 
         fun keyFromAccountId(accountIdValue: String, tenantId: TenantId) = keyFrom(accountId, tenantId, accountIdValue)
 
-        fun keyFrom(uniqueAttribute: TenantAwareUniqueAttribute, tenantId: TenantId, value: String) = mapOf(
-            pk.name to pk.toAttrValue(uniqueAttribute.uniquenessValueFrom(tenantId, value))
-        )
+        fun keyFrom(uniqueAttribute: TenantAwareUniqueAttribute, tenantId: TenantId, value: String) =
+            primaryKeyOf(pk.name to pk.toAttrValue(uniqueAttribute.uniquenessValueFrom(tenantId, value)))
 
         val queryCapabilities = TableQueryCapabilities(
             indexes = buildList {

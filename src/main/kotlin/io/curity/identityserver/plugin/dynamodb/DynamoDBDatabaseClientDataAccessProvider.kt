@@ -283,7 +283,7 @@ class DynamoDBDatabaseClientDataAccessProvider(
 
         // Return primary key for provided values
         fun primaryKey(pkValue: String, skValue: String) =
-            mapOf(profileId.toNameValuePair(pkValue), clientIdKey.toNameValuePair(skValue))
+            primaryKeyOf(profileId.toNameValuePair(pkValue), clientIdKey.toNameValuePair(skValue))
     }
 
     override fun getClientById(clientId: String, profileId: String): DatabaseClientAttributes? {

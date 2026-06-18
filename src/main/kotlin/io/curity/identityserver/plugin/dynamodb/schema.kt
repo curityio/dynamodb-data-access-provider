@@ -466,3 +466,47 @@ class TenantAwarePartitionAndSortIndex<T1, T2>(
 fun <T> MutableMap<String, AttributeValue>.addAttr(attribute: DynamoDBAttribute<T>, value: T) {
     this[attribute.name] = attribute.toAttrValue(value)
 }
+
+/**
+ * DynamoDB's maximum primary-key value sizes: 2048 for a partition (hash) key, 1024 for a
+ * sort (range) key. See "Service, account, and table quotas in Amazon DynamoDB".
+ */
+const val MAX_PARTITION_KEY_VALUE_BYTES = 2048
+const val MAX_SORT_KEY_VALUE_BYTES = 1024
+
+/**
+ * Builds a DynamoDB primary-key map while validating each value against its role-specific maximum size.
+ *
+ * A value larger than the limit can only originate from unvalidated external input (e.g. an oversized
+ * `client_id` at the token endpoint) and can never match a stored item, since DynamoDB enforces the same
+ * limits on writes. Rejecting it locally — with an AWS-free exception — avoids the leaky AWS
+ * `ValidationException` (carrying the data store name, AWS error codes, request ids and internal limits)
+ * that DynamoDB would otherwise return and that could be rendered into the HTTP response body when an
+ * OAuth profile exposes detailed error messages. (IS-11420)
+ *
+ * @param partition the partition (hash) key name/value pair, validated against [MAX_PARTITION_KEY_VALUE_BYTES].
+ * @param sort the optional sort (range) key name/value pair, validated against [MAX_SORT_KEY_VALUE_BYTES].
+ */
+fun primaryKeyOf(
+    partition: Pair<String, AttributeValue>,
+    sort: Pair<String, AttributeValue>? = null
+): Map<String, AttributeValue> {
+    requireKeyValueWithinSizeLimit(partition.second, MAX_PARTITION_KEY_VALUE_BYTES)
+    return if (sort == null) {
+        mapOf(partition)
+    } else {
+        requireKeyValueWithinSizeLimit(sort.second, MAX_SORT_KEY_VALUE_BYTES)
+        mapOf(partition, sort)
+    }
+}
+
+/**
+ * @throws IllegalArgumentException if [value] is a string whose UTF-8 encoding exceeds [maxBytes]. The
+ * message is intentionally free of any AWS- or schema-specific detail so it is safe to surface.
+ */
+private fun requireKeyValueWithinSizeLimit(value: AttributeValue, maxBytes: Int) {
+    val string = value.s() ?: return
+    if (string.toByteArray(Charsets.UTF_8).size > maxBytes) {
+        throw IllegalArgumentException("A key value exceeds the maximum supported size")
+    }
+}

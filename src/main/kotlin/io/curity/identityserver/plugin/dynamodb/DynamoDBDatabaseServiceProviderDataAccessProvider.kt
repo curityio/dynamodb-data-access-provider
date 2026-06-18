@@ -218,7 +218,7 @@ class DynamoDBDatabaseServiceProviderDataAccessProvider(
 
         // Return primary key for provided values
         fun primaryKey(pkValue: String, skValue: String) =
-            mapOf(profileId.toNameValuePair(pkValue), serviceProviderIdKey.toNameValuePair(skValue))
+            primaryKeyOf(profileId.toNameValuePair(pkValue), serviceProviderIdKey.toNameValuePair(skValue))
     }
 
     override fun getServiceProviderById(serviceProviderId: String, profileId: String): DatabaseServiceProviderAttributes? {

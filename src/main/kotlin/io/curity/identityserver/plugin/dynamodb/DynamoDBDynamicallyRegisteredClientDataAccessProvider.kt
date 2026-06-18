@@ -113,7 +113,7 @@ class DynamoDBDynamicallyRegisteredClientDataAccessProvider(
             )
         )
 
-        fun primaryKey(value: String) = mapOf(clientId.toNameValuePair(value))
+        fun primaryKey(value: String) = primaryKeyOf(clientId.toNameValuePair(value))
     }
 
     private fun DynamoDBItem.toAttributes(): DynamicallyRegisteredClientAttributes {

@@ -157,7 +157,7 @@ class DynamoDBBucketDataAccessProvider(
         val updated = NumberLongAttribute("updated")
         val expires = NumberLongAttribute("expires")
 
-        fun key(tenantId: TenantId, subject: String, purpose: String) = mapOf(
+        fun key(tenantId: TenantId, subject: String, purpose: String) = primaryKeyOf(
             this.subject.toNameValuePair(this.subject.uniquenessValueFrom(tenantId, subject)),
             this.purpose.toNameValuePair(purpose)
         )

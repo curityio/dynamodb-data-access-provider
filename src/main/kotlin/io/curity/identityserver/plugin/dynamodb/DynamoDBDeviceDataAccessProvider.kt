@@ -243,7 +243,7 @@ class DynamoDBDeviceDataAccessProvider(
                 .delete {
                     it.tableName(DeviceTable.name(_configuration))
                     it.key(
-                        mapOf(
+                        primaryKeyOf(
                             DeviceTable.pk.uniqueKeyEntryFor(DeviceTable.id, _tenantId, id),
                             DeviceTable.sk.toNameValuePair(SK_FOR_ID_ITEM)
                         )
@@ -258,7 +258,7 @@ class DynamoDBDeviceDataAccessProvider(
                 .delete {
                     it.tableName(DeviceTable.name(_configuration))
                     it.key(
-                        mapOf(
+                        primaryKeyOf(
                             DeviceTable.pk.uniqueKeyEntryFor(DeviceTable.accountId, _tenantId, accountId),
                             DeviceTable.sk.toNameValuePair(deviceId)
                         )
@@ -309,7 +309,7 @@ class DynamoDBDeviceDataAccessProvider(
                     it.tableName(DeviceTable.name(_configuration))
                     updateBuilder.applyTo(it)
                     it.key(
-                        mapOf(
+                        primaryKeyOf(
                             DeviceTable.pk.uniqueKeyEntryFor(DeviceTable.id, _tenantId, deviceAttributes.id),
                             DeviceTable.sk.toNameValuePair(SK_FOR_ID_ITEM)
 
@@ -326,7 +326,7 @@ class DynamoDBDeviceDataAccessProvider(
                     it.tableName(DeviceTable.name(_configuration))
                     updateBuilder.applyTo(it)
                     it.key(
-                        mapOf(
+                        primaryKeyOf(
                             DeviceTable.pk.uniqueKeyEntryFor(DeviceTable.accountId, _tenantId, deviceAttributes.accountId),
                             DeviceTable.sk.toNameValuePair(deviceAttributes.deviceId)
 
@@ -415,7 +415,7 @@ class DynamoDBDeviceDataAccessProvider(
                 .delete {
                     it.tableName(DeviceTable.name(_configuration))
                     it.key(
-                        mapOf(
+                        primaryKeyOf(
                             DeviceTable.pk.uniqueKeyEntryFor(DeviceTable.accountId, _tenantId, attributes.accountId),
                             DeviceTable.sk.toNameValuePair(currentDeviceId)
                         )
@@ -436,7 +436,7 @@ class DynamoDBDeviceDataAccessProvider(
                     it.tableName(DeviceTable.name(_configuration))
                     updateBuilder.applyTo(it)
                     it.key(
-                        mapOf(
+                        primaryKeyOf(
                             DeviceTable.pk.uniqueKeyEntryFor(DeviceTable.id, _tenantId, attributes.id),
                             DeviceTable.sk.toNameValuePair(SK_FOR_ID_ITEM)
                         )
@@ -563,7 +563,7 @@ class DynamoDBDeviceDataAccessProvider(
         val requestBuilder = GetItemRequest.builder()
             .tableName(DeviceTable.name(_configuration))
             .key(
-                mapOf(
+                primaryKeyOf(
                     DeviceTable.pk.uniqueKeyEntryFor(DeviceTable.accountId, _tenantId, accountId),
                     DeviceTable.sk.toNameValuePair(deviceId)
                 )
@@ -585,7 +585,7 @@ class DynamoDBDeviceDataAccessProvider(
         val request = GetItemRequest.builder()
             .tableName(DeviceTable.name(_configuration))
             .key(
-                mapOf(
+                primaryKeyOf(
                     DeviceTable.pk.uniqueKeyEntryFor(DeviceTable.id, _tenantId, id),
                     DeviceTable.sk.toNameValuePair(SK_FOR_ID_ITEM)
                 )
