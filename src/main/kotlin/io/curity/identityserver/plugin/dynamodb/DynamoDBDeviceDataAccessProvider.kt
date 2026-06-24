@@ -560,14 +560,18 @@ class DynamoDBDeviceDataAccessProvider(
     ): DeviceAttributes? {
         _logger.debug(MASK_MARKER, "Received request to get device by deviceId: {} and accountId: {}", deviceId, accountId)
 
+        val itemKey = try {
+            primaryKeyOf(
+                DeviceTable.pk.uniqueKeyEntryFor(DeviceTable.accountId, _tenantId, accountId),
+                DeviceTable.sk.toNameValuePair(deviceId)
+            )
+        } catch (_: KeyValueTooLargeException) {
+            _logger.debug("Rejecting oversized key value, treating as not found")
+            return null
+        }
         val requestBuilder = GetItemRequest.builder()
             .tableName(DeviceTable.name(_configuration))
-            .key(
-                primaryKeyOf(
-                    DeviceTable.pk.uniqueKeyEntryFor(DeviceTable.accountId, _tenantId, accountId),
-                    DeviceTable.sk.toNameValuePair(deviceId)
-                )
-            )
+            .key(itemKey)
             .consistentRead(true)
 
         val response = _dynamoDBClient.getItem(requestBuilder.build())
@@ -582,14 +586,18 @@ class DynamoDBDeviceDataAccessProvider(
     override fun getById(id: String): DeviceAttributes? {
         _logger.debug("Received request to get device by id: {}", id)
 
+        val itemKey = try {
+            primaryKeyOf(
+                DeviceTable.pk.uniqueKeyEntryFor(DeviceTable.id, _tenantId, id),
+                DeviceTable.sk.toNameValuePair(SK_FOR_ID_ITEM)
+            )
+        } catch (_: KeyValueTooLargeException) {
+            _logger.debug("Rejecting oversized key value, treating as not found")
+            return null
+        }
         val request = GetItemRequest.builder()
             .tableName(DeviceTable.name(_configuration))
-            .key(
-                primaryKeyOf(
-                    DeviceTable.pk.uniqueKeyEntryFor(DeviceTable.id, _tenantId, id),
-                    DeviceTable.sk.toNameValuePair(SK_FOR_ID_ITEM)
-                )
-            )
+            .key(itemKey)
             .consistentRead(true)
             .build()
 

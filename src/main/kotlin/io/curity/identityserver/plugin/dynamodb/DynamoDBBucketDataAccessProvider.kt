@@ -62,9 +62,15 @@ class DynamoDBBucketDataAccessProvider(
         _logger.debug(MASK_MARKER, "getAttributes with tenant: {}, subject: {} , purpose : {}",
             _tenantId.tenantId, subject, purpose)
 
+        val key = try {
+            BucketsTable.key(_tenantId, subject, purpose)
+        } catch (_: KeyValueTooLargeException) {
+            _logger.debug("Rejecting oversized key value, treating as not found")
+            return GetBucketResult.Error.NotFound.INSTANCE
+        }
         val request = GetItemRequest.builder()
             .tableName(BucketsTable.name(_configuration))
-            .key(BucketsTable.key(_tenantId, subject, purpose))
+            .key(key)
             .consistentRead(true)
             .build()
         val response = _dynamoDBClient.getItem(request)

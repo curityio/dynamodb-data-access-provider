@@ -290,9 +290,15 @@ class DynamoDBUserAccountDataAccessProvider(
         keyValue: String,
         attributesEnumeration: ResourceQuery.AttributesEnumeration?
     ): ResourceAttributes<*>? {
+        val itemKey = try {
+            AccountsTable.keyFrom(key, _tenantId, keyValue)
+        } catch (_: KeyValueTooLargeException) {
+            _logger.debug("Rejecting oversized key value, treating as not found")
+            return null
+        }
         val requestBuilder = GetItemRequest.builder()
             .tableName(tableName)
-            .key(AccountsTable.keyFrom(key, _tenantId, keyValue))
+            .key(itemKey)
             .consistentRead(true)
 
         val request = requestBuilder.build()

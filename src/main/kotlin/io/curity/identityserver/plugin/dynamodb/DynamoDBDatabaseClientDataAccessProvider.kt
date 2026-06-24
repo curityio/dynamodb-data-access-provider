@@ -293,9 +293,15 @@ class DynamoDBDatabaseClientDataAccessProvider(
     }
 
     private fun getItemById(clientId: String, profileId: String): DynamoDBItem? {
+        val key = try {
+            DatabaseClientsTable.primaryKey(profileId, clientId)
+        } catch (_: KeyValueTooLargeException) {
+            logger.debug("Rejecting oversized key value, treating as not found")
+            return null
+        }
         val request = GetItemRequest.builder()
             .tableName(tableName())
-            .key(DatabaseClientsTable.primaryKey(profileId, clientId))
+            .key(key)
             .consistentRead(true)
             .build()
 

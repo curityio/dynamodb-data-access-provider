@@ -500,13 +500,10 @@ fun primaryKeyOf(
     }
 }
 
-/**
- * @throws IllegalArgumentException if [value] is a string whose UTF-8 encoding exceeds [maxBytes]. The
- * message is intentionally free of any AWS- or schema-specific detail so it is safe to surface.
- */
+/** @throws KeyValueTooLargeException if [value] is a string whose UTF-8 encoding exceeds [maxBytes]. */
 private fun requireKeyValueWithinSizeLimit(value: AttributeValue, maxBytes: Int) {
     val string = value.s() ?: return
-    if (string.toByteArray(Charsets.UTF_8).size > maxBytes) {
-        throw IllegalArgumentException("A key value exceeds the maximum supported size")
+    if (string.length > maxBytes || string.toByteArray(Charsets.UTF_8).size > maxBytes) {
+        throw KeyValueTooLargeException()
     }
 }
