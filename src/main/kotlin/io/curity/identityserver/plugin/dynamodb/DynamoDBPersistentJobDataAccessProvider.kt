@@ -52,7 +52,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         val completed = NumberLongAttribute("completed")
         val message = StringAttribute("message")
 
-        fun key(id: String) = mapOf(this.id.toNameValuePair(id))
+        fun key(id: String) = primaryKeyOf(this.id.toNameValuePair(id))
 
         val statusCreatedIndex = PartitionAndSortIndex(
             "status-created-index",

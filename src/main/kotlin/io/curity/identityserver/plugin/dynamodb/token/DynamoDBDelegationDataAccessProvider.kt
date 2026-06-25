@@ -24,6 +24,7 @@ import io.curity.identityserver.plugin.dynamodb.PartitionOnlyIndex
 import io.curity.identityserver.plugin.dynamodb.StringAttribute
 import io.curity.identityserver.plugin.dynamodb.Table
 import io.curity.identityserver.plugin.dynamodb.TenantAwarePartitionAndSortIndex
+import io.curity.identityserver.plugin.dynamodb.primaryKeyOf
 import io.curity.identityserver.plugin.dynamodb.configuration.DynamoDBDataAccessProviderConfiguration
 import io.curity.identityserver.plugin.dynamodb.configureWith
 import io.curity.identityserver.plugin.dynamodb.count
@@ -225,7 +226,7 @@ class DynamoDBDelegationDataAccessProvider(
     override fun getById(id: String): Delegation? {
         val request = GetItemRequest.builder()
             .tableName(DelegationTable.name(_configuration))
-            .key(mapOf(DelegationTable.id.toNameValuePair(id)))
+            .key(primaryKeyOf(DelegationTable.id.toNameValuePair(id)))
             .consistentRead(true)
             .build()
 
@@ -277,7 +278,7 @@ class DynamoDBDelegationDataAccessProvider(
     override fun setStatus(id: String, newStatus: DelegationStatus): Long {
         val request = UpdateItemRequest.builder()
             .tableName(DelegationTable.name(_configuration))
-            .key(mapOf(DelegationTable.id.toNameValuePair(id)))
+            .key(primaryKeyOf(DelegationTable.id.toNameValuePair(id)))
             .conditionExpression(updateConditionExpression)
             .updateExpression("SET ${DelegationTable.status.hashName} = ${DelegationTable.status.colonName}")
             .expressionAttributeValues(mapOf(DelegationTable.status.toExpressionNameValuePair(newStatus)))
@@ -555,7 +556,7 @@ class DynamoDBDelegationDataAccessProvider(
             TransactWriteItem.builder()
                 .update {
                     it.tableName(DelegationTable.name(_configuration))
-                    it.key(mapOf(DelegationTable.id.toNameValuePair(id)))
+                    it.key(primaryKeyOf(DelegationTable.id.toNameValuePair(id)))
                     it.updateExpression("SET ${statusAttribute.hashName} = ${statusAttribute.colonName}")
                     it.expressionAttributeNames(mapOf(statusAttribute.toNamePair()))
                     it.expressionAttributeValues(mapOf(statusAttribute.toExpressionNameValuePair(status)))

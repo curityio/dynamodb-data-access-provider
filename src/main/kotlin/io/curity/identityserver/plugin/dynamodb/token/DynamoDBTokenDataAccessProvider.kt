@@ -18,6 +18,7 @@ package io.curity.identityserver.plugin.dynamodb.token
 import io.curity.identityserver.plugin.dynamodb.DynamoDBClient
 import io.curity.identityserver.plugin.dynamodb.DynamoDBItem
 import io.curity.identityserver.plugin.dynamodb.ListStringAttribute
+import io.curity.identityserver.plugin.dynamodb.primaryKeyOf
 import io.curity.identityserver.plugin.dynamodb.NumberLongAttribute
 import io.curity.identityserver.plugin.dynamodb.StringAttribute
 import io.curity.identityserver.plugin.dynamodb.Table
@@ -62,9 +63,7 @@ class DynamoDBTokenDataAccessProvider(
         val deletableAt = NumberLongAttribute("deletableAt")
         val notBefore = NumberLongAttribute("notBefore")
 
-        fun keyFromHash(hash: String) = mapOf(
-            tokenHash.toNameValuePair(hash)
-        )
+        fun keyFromHash(hash: String) = primaryKeyOf(tokenHash.toNameValuePair(hash))
 
     }
 
