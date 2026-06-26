@@ -51,6 +51,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         val started = NumberLongAttribute("started")
         val completed = NumberLongAttribute("completed")
         val message = StringAttribute("message")
+        val lastHeartbeat = NumberLongAttribute("lastHeartbeat")
 
         fun key(id: String) = primaryKeyOf(this.id.toNameValuePair(id))
 
@@ -203,6 +204,7 @@ class DynamoDBPersistentJobDataAccessProvider(
                     onlyIf(JobsTable.status, PersistentJob.Status.CREATED)
                     update(JobsTable.status, PersistentJob.Status.RUNNING)
                     update(JobsTable.started, now)
+                    update(JobsTable.lastHeartbeat, now)
                 }.applyTo(request)
 
                 _dynamoDBClient.updateItem(request.build())
@@ -251,6 +253,7 @@ class DynamoDBPersistentJobDataAccessProvider(
                 update(JobsTable.attributes, _json.toJson(attributes.asMap()))
                 remove(JobsTable.started)
                 remove(JobsTable.completed)
+                remove(JobsTable.lastHeartbeat)
             }.applyTo(request)
 
             _dynamoDBClient.updateItem(request.build())
@@ -278,6 +281,83 @@ class DynamoDBPersistentJobDataAccessProvider(
             throw IllegalArgumentException("Job not found: $id")
         }
         return getById(id)!!
+    }
+
+    override fun heartbeat(id: String, now: Instant) {
+        val request = UpdateItemRequest.builder()
+            .tableName(JobsTable.name(_configuration))
+            .key(JobsTable.key(id))
+
+        UpdateExpressionsBuilder().apply {
+            update(JobsTable.lastHeartbeat, now.epochSecond)
+        }.applyTo(request)
+
+        _dynamoDBClient.updateItem(request.build())
+    }
+
+    override fun resetStaleJobs(heartbeatBefore: Instant, maxJobs: Int): List<PersistentJob> {
+        val limit = maxJobs.coerceAtMost(MAXIMUM_PAGE_SIZE)
+        val cutoffEpoch = heartbeatBefore.epochSecond
+
+        // Query RUNNING jobs via the GSI
+        val queryBuilder = QueryRequest.builder()
+            .tableName(JobsTable.name(_configuration))
+            .indexName(JobsTable.statusCreatedIndex.name)
+            .keyConditionExpression("${JobsTable.status.hashName} = ${JobsTable.status.colonName}")
+            .filterExpression(
+                "(attribute_exists(${JobsTable.lastHeartbeat.hashName}) AND ${JobsTable.lastHeartbeat.hashName} < :heartbeat_cutoff)" +
+                        " OR (attribute_not_exists(${JobsTable.lastHeartbeat.hashName}) AND ${JobsTable.started.hashName} < :heartbeat_cutoff)"
+            )
+            .expressionAttributeNames(
+                mapOf(
+                    JobsTable.status.toNamePair(),
+                    JobsTable.lastHeartbeat.toNamePair(),
+                    JobsTable.started.toNamePair()
+                )
+            )
+            .expressionAttributeValues(
+                mapOf(
+                    JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.RUNNING),
+                    ":heartbeat_cutoff" to AttributeValue.builder().n(cutoffEpoch.toString()).build()
+                )
+            )
+            .limit(limit)
+
+        val candidates = try {
+            querySequence(queryBuilder.build(), _dynamoDBClient).take(limit).toList()
+        } catch (e: Exception) {
+            if (isMissingTableException(e)) {
+                return emptyList()
+            }
+            throw e
+        }
+
+        val resetJobs = mutableListOf<PersistentJob>()
+        for (candidate in candidates) {
+            val jobId = JobsTable.id.from(candidate)
+            try {
+                val request = UpdateItemRequest.builder()
+                    .tableName(JobsTable.name(_configuration))
+                    .key(JobsTable.key(jobId))
+
+                UpdateExpressionsBuilder().apply {
+                    onlyIf(JobsTable.status, PersistentJob.Status.RUNNING)
+                    update(JobsTable.status, PersistentJob.Status.CREATED)
+                    remove(JobsTable.started)
+                    remove(JobsTable.lastHeartbeat)
+                }.applyTo(request)
+
+                _dynamoDBClient.updateItem(request.build())
+
+                val updated = getById(jobId)
+                if (updated != null) {
+                    resetJobs.add(updated)
+                }
+            } catch (_: ConditionalCheckFailedException) {
+                _logger.debug("Job {} was already updated by another node during stale reset", jobId)
+            }
+        }
+        return resetJobs
     }
 
     // -- Item mapping --
