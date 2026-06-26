@@ -289,6 +289,7 @@ class DynamoDBPersistentJobDataAccessProvider(
             .key(JobsTable.key(id))
 
         UpdateExpressionsBuilder().apply {
+            onlyIfExists(JobsTable.id)
             update(JobsTable.lastHeartbeat, now.epochSecond)
         }.applyTo(request)
 
