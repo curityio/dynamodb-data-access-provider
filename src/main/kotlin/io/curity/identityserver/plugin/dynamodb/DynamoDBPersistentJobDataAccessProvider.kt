@@ -23,6 +23,7 @@ import se.curity.identityserver.sdk.job.PersistentJob
 import se.curity.identityserver.sdk.job.PersistentJobAttributes
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException
+import software.amazon.awssdk.services.dynamodb.model.DeleteItemRequest
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest
 import software.amazon.awssdk.services.dynamodb.model.PutItemRequest
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest
@@ -369,6 +370,71 @@ class DynamoDBPersistentJobDataAccessProvider(
         return resetJobs
     }
 
+    override fun deleteOldJobsByStatus(
+        status: PersistentJob.Status, completedBefore: Instant, maxJobs: Int
+    ): Int {
+        val limit = maxJobs.coerceAtMost(MAXIMUM_PAGE_SIZE)
+
+        // A job completed before the cutoff was necessarily created before it (created <= completed),
+        // so also bound the sort key — the query never reads recent jobs only to discard them in the filter.
+        val queryBuilder = QueryRequest.builder()
+            .tableName(JobsTable.name(_configuration))
+            .indexName(JobsTable.statusCreatedIndex.name)
+            .keyConditionExpression(
+                "${JobsTable.status.hashName} = ${JobsTable.status.colonName}" +
+                        " AND ${JobsTable.created.hashName} < ${completedCutoff.colonName}"
+            )
+            .filterExpression(
+                "attribute_exists(${JobsTable.completed.hashName})" +
+                        " AND ${JobsTable.completed.hashName} < ${completedCutoff.colonName}"
+            )
+            .expressionAttributeNames(
+                mapOf(
+                    JobsTable.status.toNamePair(),
+                    JobsTable.created.toNamePair(),
+                    JobsTable.completed.toNamePair()
+                )
+            )
+            .expressionAttributeValues(
+                mapOf(
+                    JobsTable.status.toExpressionNameValuePair(status),
+                    completedCutoff.toExpressionNameValuePair(completedBefore.epochSecond)
+                )
+            )
+            .limit(limit)
+
+        val candidates = try {
+            querySequence(queryBuilder.build(), _dynamoDBClient).take(limit).toList()
+        } catch (e: Exception) {
+            if (isMissingTableException(e)) {
+                return 0
+            }
+            throw e
+        }
+
+        var deleted = 0
+        for (candidate in candidates) {
+            val jobId = JobsTable.id.from(candidate)
+            try {
+                val request = DeleteItemRequest.builder()
+                    .tableName(JobsTable.name(_configuration))
+                    .key(JobsTable.key(jobId))
+                    .conditionExpression("${JobsTable.status.hashName} = ${JobsTable.status.colonName}")
+                    .expressionAttributeNames(mapOf(JobsTable.status.toNamePair()))
+                    .expressionAttributeValues(
+                        mapOf(JobsTable.status.toExpressionNameValuePair(status))
+                    )
+                    .build()
+
+                _dynamoDBClient.deleteItem(request)
+                deleted++
+            } catch (_: ConditionalCheckFailedException) {
+                _logger.debug("Job {} status changed before cleanup delete", jobId)
+            }
+        }
+        return deleted
+    }
+
     // -- Item mapping --
 
     private fun toItem(job: PersistentJob): Map<String, AttributeValue> {
@@ -415,8 +481,9 @@ class DynamoDBPersistentJobDataAccessProvider(
     companion object {
         private val _logger = LoggerFactory.getLogger(DynamoDBPersistentJobDataAccessProvider::class.java)
 
-        // Not a table attribute; only used as the expression value placeholder for the stale-heartbeat cutoff.
+        // Not table attributes; only used as expression value placeholders for the respective cutoffs.
         private val heartbeatCutoff = NumberLongAttribute("heartbeatCutoff")
+        private val completedCutoff = NumberLongAttribute("completedCutoff")
 
         private fun notBeforeFilterExpression(): String {
             return "attribute_not_exists(${JobsTable.notBefore.hashName}) OR ${JobsTable.notBefore.hashName} <= :notBefore"
