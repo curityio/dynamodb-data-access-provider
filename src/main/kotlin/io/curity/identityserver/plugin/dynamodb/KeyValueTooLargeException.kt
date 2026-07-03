@@ -15,6 +15,7 @@
  */
 package io.curity.identityserver.plugin.dynamodb
 
-internal class KeyValueTooLargeException : Exception() {
+internal class KeyValueTooLargeException :
+    IllegalArgumentException("A key value exceeds the maximum supported size") {
     override fun fillInStackTrace(): Throwable = this
 }
