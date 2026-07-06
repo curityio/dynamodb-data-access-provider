@@ -296,7 +296,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         _dynamoDBClient.updateItem(request.build())
     }
 
-    override fun resetStaleJobs(heartbeatBefore: Instant, maxJobs: Int): List<PersistentJob> {
+    override fun resetStale(heartbeatBefore: Instant, maxJobs: Int): List<PersistentJob> {
         val limit = maxJobs.coerceAtMost(MAXIMUM_PAGE_SIZE)
         val cutoffEpoch = heartbeatBefore.epochSecond
 
