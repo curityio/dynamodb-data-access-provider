@@ -304,10 +304,7 @@ class DynamoDBPersistentJobDataAccessProvider(
             .tableName(JobsTable.name(_configuration))
             .indexName(JobsTable.statusCreatedIndex.name)
             .keyConditionExpression("${JobsTable.status.hashName} = ${JobsTable.status.colonName}")
-            .filterExpression(
-                "(attribute_exists(${JobsTable.lastHeartbeat.hashName}) AND ${JobsTable.lastHeartbeat.hashName} < ${heartbeatCutoff.colonName})" +
-                        " OR (attribute_not_exists(${JobsTable.lastHeartbeat.hashName}) AND ${JobsTable.started.hashName} < ${heartbeatCutoff.colonName})"
-            )
+            .filterExpression(staleHeartbeatExpression())
             .expressionAttributeNames(
                 mapOf(
                     JobsTable.status.toNamePair(),
@@ -342,6 +339,12 @@ class DynamoDBPersistentJobDataAccessProvider(
 
                 UpdateExpressionsBuilder().apply {
                     onlyIf(JobsTable.status, PersistentJob.Status.RUNNING)
+                    // The GSI query is eventually consistent, so re-check staleness against the base-table item,
+                    // in case the job heartbeated or was re-claimed since the query.
+                    condition(
+                        "(${staleHeartbeatExpression()})",
+                        heartbeatCutoff.toExpressionNameValuePair(heartbeatBefore.epochSecond)
+                    )
                     update(JobsTable.status, PersistentJob.Status.CREATED)
                     remove(JobsTable.started)
                     remove(JobsTable.lastHeartbeat)
@@ -411,6 +414,11 @@ class DynamoDBPersistentJobDataAccessProvider(
 
         private fun notBeforeFilterExpression(): String {
             return "attribute_not_exists(${JobsTable.notBefore.hashName}) OR ${JobsTable.notBefore.hashName} <= :notBefore"
+        }
+
+        private fun staleHeartbeatExpression(): String {
+            return "(attribute_exists(${JobsTable.lastHeartbeat.hashName}) AND ${JobsTable.lastHeartbeat.hashName} < ${heartbeatCutoff.colonName})" +
+                    " OR (attribute_not_exists(${JobsTable.lastHeartbeat.hashName}) AND ${JobsTable.started.hashName} < ${heartbeatCutoff.colonName})"
         }
 
         /**
