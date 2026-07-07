@@ -298,7 +298,6 @@ class DynamoDBPersistentJobDataAccessProvider(
 
     override fun resetStale(heartbeatBefore: Instant, maxJobs: Int): List<PersistentJob> {
         val limit = maxJobs.coerceAtMost(MAXIMUM_PAGE_SIZE)
-        val cutoffEpoch = heartbeatBefore.epochSecond
 
         // Query RUNNING jobs via the GSI
         val queryBuilder = QueryRequest.builder()
@@ -306,8 +305,8 @@ class DynamoDBPersistentJobDataAccessProvider(
             .indexName(JobsTable.statusCreatedIndex.name)
             .keyConditionExpression("${JobsTable.status.hashName} = ${JobsTable.status.colonName}")
             .filterExpression(
-                "(attribute_exists(${JobsTable.lastHeartbeat.hashName}) AND ${JobsTable.lastHeartbeat.hashName} < :heartbeat_cutoff)" +
-                        " OR (attribute_not_exists(${JobsTable.lastHeartbeat.hashName}) AND ${JobsTable.started.hashName} < :heartbeat_cutoff)"
+                "(attribute_exists(${JobsTable.lastHeartbeat.hashName}) AND ${JobsTable.lastHeartbeat.hashName} < ${heartbeatCutoff.colonName})" +
+                        " OR (attribute_not_exists(${JobsTable.lastHeartbeat.hashName}) AND ${JobsTable.started.hashName} < ${heartbeatCutoff.colonName})"
             )
             .expressionAttributeNames(
                 mapOf(
@@ -319,7 +318,7 @@ class DynamoDBPersistentJobDataAccessProvider(
             .expressionAttributeValues(
                 mapOf(
                     JobsTable.status.toExpressionNameValuePair(PersistentJob.Status.RUNNING),
-                    ":heartbeat_cutoff" to AttributeValue.builder().n(cutoffEpoch.toString()).build()
+                    heartbeatCutoff.toExpressionNameValuePair(heartbeatBefore.epochSecond)
                 )
             )
             .limit(limit)
@@ -406,6 +405,9 @@ class DynamoDBPersistentJobDataAccessProvider(
 
     companion object {
         private val _logger = LoggerFactory.getLogger(DynamoDBPersistentJobDataAccessProvider::class.java)
+
+        // Not a table attribute; only used as the expression value placeholder for the stale-heartbeat cutoff.
+        private val heartbeatCutoff = NumberLongAttribute("heartbeatCutoff")
 
         private fun notBeforeFilterExpression(): String {
             return "attribute_not_exists(${JobsTable.notBefore.hashName}) OR ${JobsTable.notBefore.hashName} <= :notBefore"
