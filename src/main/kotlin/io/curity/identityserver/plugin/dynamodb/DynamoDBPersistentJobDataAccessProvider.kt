@@ -299,15 +299,21 @@ class DynamoDBPersistentJobDataAccessProvider(
     override fun resetStale(heartbeatBefore: Instant, maxJobs: Int): List<PersistentJob> {
         val limit = maxJobs.coerceAtMost(MAXIMUM_PAGE_SIZE)
 
-        // Query RUNNING jobs via the GSI
+        // Query RUNNING jobs via the GSI. A stale job was necessarily created before the cutoff
+        // (created <= started <= lastHeartbeat), so also bound the sort key — the query then never
+        // reads recent RUNNING jobs only to discard them in the filter.
         val queryBuilder = QueryRequest.builder()
             .tableName(JobsTable.name(_configuration))
             .indexName(JobsTable.statusCreatedIndex.name)
-            .keyConditionExpression("${JobsTable.status.hashName} = ${JobsTable.status.colonName}")
+            .keyConditionExpression(
+                "${JobsTable.status.hashName} = ${JobsTable.status.colonName}" +
+                        " AND ${JobsTable.created.hashName} < ${heartbeatCutoff.colonName}"
+            )
             .filterExpression(staleHeartbeatExpression())
             .expressionAttributeNames(
                 mapOf(
                     JobsTable.status.toNamePair(),
+                    JobsTable.created.toNamePair(),
                     JobsTable.lastHeartbeat.toNamePair(),
                     JobsTable.started.toNamePair()
                 )
