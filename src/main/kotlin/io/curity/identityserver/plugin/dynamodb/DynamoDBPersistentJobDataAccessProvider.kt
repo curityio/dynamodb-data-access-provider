@@ -370,7 +370,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         return resetJobs
     }
 
-    override fun deleteOldJobsByStatus(
+    override fun deleteCompleted(
         status: PersistentJob.Status, completedBefore: Instant, maxJobs: Int
     ): Int {
         val limit = maxJobs.coerceAtMost(MAXIMUM_PAGE_SIZE)
