@@ -59,6 +59,12 @@ class UpdateExpressionsBuilder {
         _conditionExpressionParts.add("attribute_exists(${keyAttribute.name})")
     }
 
+    // The caller must make sure that attribute names used in the expression are registered via the other methods.
+    fun condition(expression: String, vararg values: Pair<String, AttributeValue>) {
+        _conditionExpressionParts.add(expression)
+        _attributeValues.putAll(values)
+    }
+
     fun applyTo(builder: UpdateItemRequest.Builder) {
 
         var updateExpression = ""
