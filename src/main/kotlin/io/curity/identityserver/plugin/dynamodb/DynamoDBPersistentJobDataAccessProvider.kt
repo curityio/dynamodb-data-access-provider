@@ -242,7 +242,7 @@ class DynamoDBPersistentJobDataAccessProvider(
         }
     }
 
-    override fun reset(id: String, attributes: PersistentJobAttributes): Boolean {
+    override fun reset(id: String, attributes: PersistentJobAttributes, notBefore: Instant?): Boolean {
         return try {
             val request = UpdateItemRequest.builder()
                 .tableName(JobsTable.name(_configuration))
@@ -252,6 +252,12 @@ class DynamoDBPersistentJobDataAccessProvider(
                 onlyIfExists(JobsTable.id)
                 update(JobsTable.status, PersistentJob.Status.CREATED)
                 update(JobsTable.attributes, _json.toJson(attributes.asMap()))
+                if (notBefore != null) {
+                    update(JobsTable.notBefore, notBefore.epochSecond)
+                } else {
+                    // a null notBefore clears any previous deferral, making the job immediately eligible
+                    remove(JobsTable.notBefore)
+                }
                 remove(JobsTable.started)
                 remove(JobsTable.completed)
                 remove(JobsTable.lastHeartbeat)
