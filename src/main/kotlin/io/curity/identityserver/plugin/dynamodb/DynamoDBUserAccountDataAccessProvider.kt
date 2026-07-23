@@ -878,7 +878,8 @@ class DynamoDBUserAccountDataAccessProvider(
             .key(AccountsTable.keyFrom(AccountsTable.userName, _tenantId, username))
             .projectionExpression(
                 "${AccountsTable.accountId.name}, ${AccountsTable.userName.name}, " +
-                        "${AccountsTable.password.name}, ${AccountsTable.credentialAttributes.name}, ${AccountsTable.active.name}"
+                        "${AccountsTable.password.name}, ${AccountsTable.credentialAttributes.name}, " +
+                        "${AccountsTable.active.name}, ${AccountsTable.updated.name}"
             )
             .build()
 
@@ -907,7 +908,8 @@ class DynamoDBUserAccountDataAccessProvider(
                 Attribute.of("userName", AccountsTable.userName.optionalFrom(item))
             )
         )
-        return GetResult(outputSubjectAttributes, credentialAttributes, passwordData)
+        val updated = AccountsTable.updated.optionalFrom(item)?.let { Instant.ofEpochSecond(it) }
+        return GetResult(outputSubjectAttributes, credentialAttributes, passwordData, updated)
     }
 
     override fun delete(subjectAttributes: SubjectAttributes): Boolean {
