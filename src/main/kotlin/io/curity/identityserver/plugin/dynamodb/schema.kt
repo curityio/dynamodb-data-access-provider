@@ -453,15 +453,23 @@ class TenantAwarePartitionAndSortIndex<T1, T2>(
         return values.toMap()
     }
 
-    fun filterExpression(tenantId: TenantId) = if (tenantId.tenantId != null) {
-        "${tenantIdAttribute.hashName} = ${tenantIdAttribute.colonName}"
-    } else {
-        "attribute_not_exists(${tenantIdAttribute.hashName})"
-    }
+    fun filterExpression(tenantId: TenantId) = tenantIdConditionExpression(tenantIdAttribute, tenantId)
 
     override val expressionNameMap =
         sequenceOf(partitionAttribute, sortAttribute, tenantIdAttribute).map { it.hashName to it.name }.toMap()
 }
+
+/**
+ * Creates the tenant-matching rule for DynamoDB expressions: an equality on
+ * [tenantIdAttribute] for a named tenant, or its absence for the default (`null`) tenant, since
+ * [tenantId] is only written to an item when it is non-null.
+ */
+fun tenantIdConditionExpression(tenantIdAttribute: DynamoDBAttribute<*>, tenantId: TenantId) =
+    if (tenantId.tenantId != null) {
+        "${tenantIdAttribute.hashName} = ${tenantIdAttribute.colonName}"
+    } else {
+        "attribute_not_exists(${tenantIdAttribute.hashName})"
+    }
 
 fun <T> MutableMap<String, AttributeValue>.addAttr(attribute: DynamoDBAttribute<T>, value: T) {
     this[attribute.name] = attribute.toAttrValue(value)
