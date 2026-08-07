@@ -25,6 +25,7 @@ import io.curity.identityserver.plugin.dynamodb.StringAttribute
 import io.curity.identityserver.plugin.dynamodb.Table
 import io.curity.identityserver.plugin.dynamodb.TenantAwarePartitionAndSortIndex
 import io.curity.identityserver.plugin.dynamodb.primaryKeyOf
+import io.curity.identityserver.plugin.dynamodb.tenantIdConditionExpression
 import io.curity.identityserver.plugin.dynamodb.configuration.DynamoDBDataAccessProviderConfiguration
 import io.curity.identityserver.plugin.dynamodb.configureWith
 import io.curity.identityserver.plugin.dynamodb.count
@@ -243,17 +244,26 @@ class DynamoDBDelegationDataAccessProvider(
         if (status != DelegationStatus.issued) {
             return null
         }
+        // A delegation is only visible to the profile whose tenant matches the delegation's tenant. The id is the
+        // partition key, so this cannot be filtered server-side; compare after the get. An absent tenantId attribute
+        // represents the default (null) tenant.
+        if (DelegationTable.tenantId.optionalFrom(item) != _tenantId.tenantId) {
+            return null
+        }
         return item.toDelegation()
     }
 
     override fun getByAuthorizationCodeHash(authorizationCodeHash: String): Delegation? {
         val index = DelegationTable.authorizationCodeIndex
+        // The authorization-code index is not tenant-aware, so restrict to the profile's tenant with a filter
+        // expression.
         val request = QueryRequest.builder()
             .tableName(DelegationTable.name(_configuration))
             .indexName(index.name)
             .keyConditionExpression(index.expression)
-            .expressionAttributeValues(index.expressionValueMap(authorizationCodeHash))
-            .expressionAttributeNames(index.expressionNameMap)
+            .filterExpression(tenantIdConditionExpression(DelegationTable.tenantId, _tenantId))
+            .expressionAttributeValues(index.expressionValueMap(authorizationCodeHash) + tenantIdExpressionValue())
+            .expressionAttributeNames(index.expressionNameMap + DelegationTable.tenantId.toNamePair())
             .build()
 
         val response = _dynamoDBClient.query(request)
@@ -276,19 +286,23 @@ class DynamoDBDelegationDataAccessProvider(
     }
 
     override fun setStatus(id: String, newStatus: DelegationStatus): Long {
+        // The delegation must belong to the profile's tenant; add the tenant match to the condition expression so a
+        // cross-tenant id is a no-op.
         val request = UpdateItemRequest.builder()
             .tableName(DelegationTable.name(_configuration))
             .key(primaryKeyOf(DelegationTable.id.toNameValuePair(id)))
-            .conditionExpression(updateConditionExpression)
+            .conditionExpression("$updateConditionExpression and ${tenantIdConditionExpression(DelegationTable.tenantId, _tenantId)}")
             .updateExpression("SET ${DelegationTable.status.hashName} = ${DelegationTable.status.colonName}")
-            .expressionAttributeValues(mapOf(DelegationTable.status.toExpressionNameValuePair(newStatus)))
-            .expressionAttributeNames(mapOf(DelegationTable.status.toNamePair()))
+            .expressionAttributeValues(
+                mapOf(DelegationTable.status.toExpressionNameValuePair(newStatus)) + tenantIdExpressionValue()
+            )
+            .expressionAttributeNames(mapOf(DelegationTable.status.toNamePair(), DelegationTable.tenantId.toNamePair()))
             .build()
 
         try {
             _dynamoDBClient.updateItem(request)
         } catch (_: ConditionalCheckFailedException) {
-            // this exception means the entry does not exist
+            // this exception means the entry does not exist (or belongs to another tenant)
             return 0
         }
         return 1
@@ -646,6 +660,13 @@ class DynamoDBDelegationDataAccessProvider(
         }
         return Product(setOf(tenantExpression))
     }
+
+    /**
+     * The expression value binding that pairs with [tenantIdConditionExpression] — the tenantId value for a named
+     * tenant, or nothing for the default (null) tenant, which is matched by attribute absence.
+     */
+    private fun tenantIdExpressionValue(): Map<String, AttributeValue> =
+        _tenantId.tenantId?.let { mapOf(DelegationTable.tenantId.toExpressionNameValuePair(it)) } ?: emptyMap()
 
     private fun getComparatorFor(resourceQuery: ResourceQuery): Comparator<Map<String, AttributeValue>>? {
         return if (resourceQuery.sorting != null && resourceQuery.sorting.sortBy != null) {
