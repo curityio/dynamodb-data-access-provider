@@ -50,7 +50,7 @@ class DynamoDBHttpMetricPublisher(
 
     override fun publish(collection: MetricCollection) {
         collection.metricValues(CoreMetric.API_CALL_DURATION).firstOrNull()
-            ?.let { metricsCollector.recordTimer(API_CALL_DURATION, _labels, it) }
+            ?.let { metricsCollector.recordTimer(API_CALL, _labels, it) }
 
         collection.metricValues(CoreMetric.RETRY_COUNT).firstOrNull()
             ?.takeIf { it > 0 }
@@ -58,7 +58,8 @@ class DynamoDBHttpMetricPublisher(
 
         // Pool state gauges and connection acquisition time are recorded from the last attempt only,
         // since gauges represent current state and earlier attempts' values would just be overwritten.
-        val lastAttempt = collection.children().lastOrNull() ?: return
+        val lastAttempt = collection.childrenWithName("ApiCallAttempt")
+            .reduce {_, second -> second }.orElse(null) ?: return
         val httpClient = lastAttempt.childrenWithName("HttpClient")
             .reduce { _, second -> second }.orElse(null) ?: return
 
@@ -71,7 +72,7 @@ class DynamoDBHttpMetricPublisher(
         httpClient.metricValues(HttpMetric.PENDING_CONCURRENCY_ACQUIRES).firstOrNull()
             ?.let { metricsCollector.recordGauge(POOL_PENDING_ACQUIRES, _labels, it) }
         httpClient.metricValues(HttpMetric.CONCURRENCY_ACQUIRE_DURATION).firstOrNull()
-            ?.let { metricsCollector.recordTimer(CONNECTION_ACQUIRE_DURATION, _labels, it) }
+            ?.let { metricsCollector.recordTimer(POOL_CONNECTION_ACQUIRED, _labels, it) }
     }
 
     override fun close() {
@@ -82,8 +83,8 @@ class DynamoDBHttpMetricPublisher(
         private const val PREFIX = "idsvr_datasource_dynamodb_http_"
         private const val DATA_SOURCE_ID_LABEL = "ds_id"
 
-        private val API_CALL_DURATION = TimerId(
-            PREFIX + "api_call_duration",
+        private val API_CALL = TimerId(
+            PREFIX + "api_call",
             "Total duration of a DynamoDB API call, including all retries",
             DATA_SOURCE_ID_LABEL
         )
@@ -112,8 +113,8 @@ class DynamoDBHttpMetricPublisher(
             "Number of requests currently waiting to acquire a connection from the HTTP connection pool",
             DATA_SOURCE_ID_LABEL
         )
-        private val CONNECTION_ACQUIRE_DURATION = TimerId(
-            PREFIX + "connection_acquire_duration",
+        private val POOL_CONNECTION_ACQUIRED = TimerId(
+            PREFIX + "pool_connection_acquired",
             "Time spent waiting to acquire a connection from the HTTP connection pool",
             DATA_SOURCE_ID_LABEL
         )
