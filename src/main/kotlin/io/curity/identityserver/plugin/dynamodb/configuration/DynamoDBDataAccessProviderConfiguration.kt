@@ -175,7 +175,7 @@ interface DynamoDBDataAccessProviderConfiguration : Configuration {
     @Name("delegation-attributes-from-custom-claim-values")
     fun getDelegationAttributesFromCustomClaimValues(): List<String>
 
-    @Description("Whether HTTP client metrics are published by the server. Exposes connection pool state and API call timing per datasource.")
+    @Description("Whether HTTP client metrics are published by the server. Exposes connection pool state and API call timing per data source.")
     @DefaultBoolean(false)
     fun getEnableHttpClientMetrics(): Boolean
 

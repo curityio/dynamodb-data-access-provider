@@ -24,6 +24,7 @@ import software.amazon.awssdk.core.metrics.CoreMetric
 import software.amazon.awssdk.http.HttpMetric
 import software.amazon.awssdk.metrics.MetricCollection
 import software.amazon.awssdk.metrics.MetricPublisher
+import kotlin.streams.asSequence
 
 /**
  * Bridges AWS SDK v2 metrics into Curity's [MetricsCollector].
@@ -55,23 +56,31 @@ class DynamoDBHttpMetricPublisher(
         collection.metricValues(CoreMetric.RETRY_COUNT).firstOrNull()
             ?.let { metricsCollector.recordCounter(API_CALL_RETRIES, _labels, it.toDouble()) }
 
-        // Pool state gauges and connection acquisition time are recorded from the last attempt only,
-        // since gauges represent current state and earlier attempts' values would just be overwritten.
-        val lastAttempt = collection.childrenWithName("ApiCallAttempt")
-            .reduce {_, second -> second }.orElse(null) ?: return
-        val httpClient = lastAttempt.childrenWithName("HttpClient")
-            .reduce { _, second -> second }.orElse(null) ?: return
+        val attempts = collection.childrenWithName("ApiCallAttempt")
+            .asSequence()
+            .mapNotNull {
+                it.childrenWithName("HttpClient").toList().lastOrNull()
+            }
+            .toList()
 
-        httpClient.metricValues(HttpMetric.MAX_CONCURRENCY).firstOrNull()
+        // Pool state gauges are recorded from the last attempt only, since gauges represent current state and earlier
+        // attempts' values would just be overwritten.
+        val lastAttempt = attempts.lastOrNull() ?: return
+
+        lastAttempt.metricValues(HttpMetric.MAX_CONCURRENCY).firstOrNull()
             ?.let { metricsCollector.recordGauge(POOL_MAX_CONNECTIONS, _labels, it) }
-        httpClient.metricValues(HttpMetric.LEASED_CONCURRENCY).firstOrNull()
+        lastAttempt.metricValues(HttpMetric.LEASED_CONCURRENCY).firstOrNull()
             ?.let { metricsCollector.recordGauge(POOL_LEASED_CONNECTIONS, _labels, it) }
-        httpClient.metricValues(HttpMetric.AVAILABLE_CONCURRENCY).firstOrNull()
+        lastAttempt.metricValues(HttpMetric.AVAILABLE_CONCURRENCY).firstOrNull()
             ?.let { metricsCollector.recordGauge(POOL_AVAILABLE_CONNECTIONS, _labels, it) }
-        httpClient.metricValues(HttpMetric.PENDING_CONCURRENCY_ACQUIRES).firstOrNull()
+        lastAttempt.metricValues(HttpMetric.PENDING_CONCURRENCY_ACQUIRES).firstOrNull()
             ?.let { metricsCollector.recordGauge(POOL_PENDING_ACQUIRES, _labels, it) }
-        httpClient.metricValues(HttpMetric.CONCURRENCY_ACQUIRE_DURATION).firstOrNull()
-            ?.let { metricsCollector.recordTimer(POOL_CONNECTION_ACQUIRED, _labels, it) }
+
+        // Timer is recorded for each attempt, because long waits can lead to retries
+        attempts.forEach { attempt ->
+            attempt.metricValues(HttpMetric.CONCURRENCY_ACQUIRE_DURATION).firstOrNull()
+                ?.let { metricsCollector.recordTimer(POOL_CONNECTION_ACQUIRED, _labels, it) }
+        }
     }
 
     override fun close() {
