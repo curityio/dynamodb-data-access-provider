@@ -19,8 +19,7 @@ package io.curity.identityserver.plugin.dynamodb.metrics
 import se.curity.identityserver.sdk.reporting.MeasurementId.CounterId
 import se.curity.identityserver.sdk.reporting.MeasurementId.GaugeId
 import se.curity.identityserver.sdk.reporting.MeasurementId.TimerId
-import se.curity.identityserver.sdk.reporting.MetricsConstants.Labels.DATA_SOURCE_ID
-import se.curity.identityserver.sdk.service.MetricsCollector
+import se.curity.identityserver.sdk.service.reporting.MetricsCollector
 import software.amazon.awssdk.core.metrics.CoreMetric
 import software.amazon.awssdk.http.HttpMetric
 import software.amazon.awssdk.metrics.MetricCollection
@@ -47,7 +46,7 @@ class DynamoDBHttpMetricPublisher(
     private val datasourceId: String
 ) : MetricPublisher {
 
-    private val _labels = mapOf(DATA_SOURCE_ID to datasourceId)
+    private val _labels = mapOf(DATA_SOURCE_ID_LABEL to datasourceId)
 
     override fun publish(collection: MetricCollection) {
         collection.metricValues(CoreMetric.API_CALL_DURATION).firstOrNull()
@@ -81,41 +80,42 @@ class DynamoDBHttpMetricPublisher(
 
     companion object {
         private const val PREFIX = "idsvr_datasource_dynamodb_http_"
+        private const val DATA_SOURCE_ID_LABEL = "ds_id"
 
         private val API_CALL_DURATION = TimerId(
             PREFIX + "api_call_duration",
             "Total duration of a DynamoDB API call, including all retries",
-            DATA_SOURCE_ID
+            DATA_SOURCE_ID_LABEL
         )
         private val API_CALL_RETRIES = CounterId(
             PREFIX + "api_call_retries_total",
             "Number of retry attempts made for DynamoDB API calls",
-            DATA_SOURCE_ID
+            DATA_SOURCE_ID_LABEL
         )
         private val POOL_MAX_CONNECTIONS = GaugeId(
             PREFIX + "pool_max_connections",
             "Maximum number of connections allowed in the HTTP connection pool",
-            DATA_SOURCE_ID
+            DATA_SOURCE_ID_LABEL
         )
         private val POOL_LEASED_CONNECTIONS = GaugeId(
             PREFIX + "pool_leased_connections",
             "Number of connections currently in use from the HTTP connection pool",
-            DATA_SOURCE_ID
+            DATA_SOURCE_ID_LABEL
         )
         private val POOL_AVAILABLE_CONNECTIONS = GaugeId(
             PREFIX + "pool_available_connections",
             "Number of idle connections available in the HTTP connection pool",
-            DATA_SOURCE_ID
+            DATA_SOURCE_ID_LABEL
         )
         private val POOL_PENDING_ACQUIRES = GaugeId(
             PREFIX + "pool_pending_acquires",
             "Number of requests currently waiting to acquire a connection from the HTTP connection pool",
-            DATA_SOURCE_ID
+            DATA_SOURCE_ID_LABEL
         )
         private val CONNECTION_ACQUIRE_DURATION = TimerId(
             PREFIX + "connection_acquire_duration",
             "Time spent waiting to acquire a connection from the HTTP connection pool",
-            DATA_SOURCE_ID
+            DATA_SOURCE_ID_LABEL
         )
     }
 }

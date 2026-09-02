@@ -74,7 +74,6 @@ import java.net.URI
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 
-
 class DynamoDBClient @JvmOverloads constructor(
     private val config: DynamoDBDataAccessProviderConfiguration,
     featuresToCheck: Collection<DynamoDBSchemaFeatureCheck> = listOf()

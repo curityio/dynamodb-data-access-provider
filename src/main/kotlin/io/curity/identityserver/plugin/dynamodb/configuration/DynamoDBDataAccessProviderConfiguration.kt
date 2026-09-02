@@ -24,8 +24,8 @@ import se.curity.identityserver.sdk.config.annotation.Name
 import se.curity.identityserver.sdk.config.annotation.RangeConstraint
 import se.curity.identityserver.sdk.service.ExceptionFactory
 import se.curity.identityserver.sdk.service.Json
-import se.curity.identityserver.sdk.service.MetricsCollector
 import se.curity.identityserver.sdk.service.authentication.TenantId
+import se.curity.identityserver.sdk.service.reporting.MetricsCollector
 import java.util.Optional
 
 interface DynamoDBDataAccessProviderConfiguration : Configuration {
