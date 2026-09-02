@@ -53,7 +53,6 @@ class DynamoDBHttpMetricPublisher(
             ?.let { metricsCollector.recordTimer(API_CALL, _labels, it) }
 
         collection.metricValues(CoreMetric.RETRY_COUNT).firstOrNull()
-            ?.takeIf { it > 0 }
             ?.let { metricsCollector.recordCounter(API_CALL_RETRIES, _labels, it.toDouble()) }
 
         // Pool state gauges and connection acquisition time are recorded from the last attempt only,
