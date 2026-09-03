@@ -16,6 +16,7 @@
 package io.curity.identityserver.plugin.dynamodb
 
 import io.curity.identityserver.plugin.dynamodb.configuration.DynamoDBDataAccessProviderConfiguration
+import io.curity.identityserver.plugin.dynamodb.metrics.DynamoDBHttpMetricPublisher
 import io.curity.identityserver.plugin.dynamodb.query.UnsupportedQueryException
 import org.apache.http.conn.HttpHostConnectException
 import org.slf4j.Logger
@@ -72,7 +73,6 @@ import software.amazon.awssdk.services.sts.model.Credentials
 import java.net.URI
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
-
 
 class DynamoDBClient @JvmOverloads constructor(
     private val config: DynamoDBDataAccessProviderConfiguration,
@@ -143,6 +143,11 @@ class DynamoDBClient @JvmOverloads constructor(
             c
                 .apiCallAttemptTimeout(config.getApiCallAttemptTimeout().map { Duration.ofSeconds(it) }.orElse(null))
                 .apiCallTimeout(config.getApiCallTimeout().map { Duration.ofSeconds(it) }.orElse(null))
+                .apply {
+                    if (config.getEnableHttpClientMetrics()) {
+                        addMetricPublisher(DynamoDBHttpMetricPublisher(config.getMetricsCollector(), config.id()))
+                    }
+                }
                 .retryPolicy(
                     RetryPolicy.builder().retryCondition(
                         // Retry on SDK defaults for all requests but DescribeTableRequest ones.

@@ -25,6 +25,7 @@ import se.curity.identityserver.sdk.config.annotation.RangeConstraint
 import se.curity.identityserver.sdk.service.ExceptionFactory
 import se.curity.identityserver.sdk.service.Json
 import se.curity.identityserver.sdk.service.authentication.TenantId
+import se.curity.identityserver.sdk.service.reporting.MetricsCollector
 import java.util.Optional
 
 interface DynamoDBDataAccessProviderConfiguration : Configuration {
@@ -174,11 +175,17 @@ interface DynamoDBDataAccessProviderConfiguration : Configuration {
     @Name("delegation-attributes-from-custom-claim-values")
     fun getDelegationAttributesFromCustomClaimValues(): List<String>
 
+    @Description("Whether HTTP client metrics are published by the server. Exposes connection pool state and API call timing per data source.")
+    @DefaultBoolean(false)
+    fun getEnableHttpClientMetrics(): Boolean
+
     // Services
 
     fun getExceptionFactory(): ExceptionFactory
 
     fun getJsonHandler(): Json
+
+    fun getMetricsCollector(): MetricsCollector
 
     fun getTenantId(): TenantId
 }
