@@ -24,11 +24,9 @@ import org.slf4j.LoggerFactory
 import se.curity.identityserver.sdk.alarm.ExternalServiceFailedAuthenticationAlarmException
 import se.curity.identityserver.sdk.alarm.ExternalServiceFailedCommunicationAlarmException
 import se.curity.identityserver.sdk.alarm.ExternalServiceFailedConnectionAlarmException
-import se.curity.identityserver.sdk.errors.ErrorCode
 import se.curity.identityserver.sdk.plugin.ManagedObject
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider
-import software.amazon.awssdk.auth.credentials.AwsSessionCredentials
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider
 import software.amazon.awssdk.auth.credentials.InstanceProfileCredentialsProvider
 import software.amazon.awssdk.auth.credentials.ProfileCredentialsProvider
@@ -67,9 +65,7 @@ import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemResponse
 import software.amazon.awssdk.services.dynamodb.waiters.DynamoDbWaiter
 import software.amazon.awssdk.services.sts.StsClient
-import software.amazon.awssdk.services.sts.model.AssumeRoleRequest
-import software.amazon.awssdk.services.sts.model.AssumeRoleResponse
-import software.amazon.awssdk.services.sts.model.Credentials
+import software.amazon.awssdk.services.sts.auth.StsAssumeRoleCredentialsProvider
 import java.net.URI
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -79,6 +75,12 @@ class DynamoDBClient @JvmOverloads constructor(
     featuresToCheck: Collection<DynamoDBSchemaFeatureCheck> = listOf()
 ) : ManagedObject<DynamoDBDataAccessProviderConfiguration>(config) {
     private val _awsRegion = Region.of(config.getAwsRegion().awsRegion)
+
+    /**
+     * Resources backing the credentials provider, closed together with [client] as the SDK does not close
+     * credentials providers given to it.
+     */
+    private val credentialsResources = mutableListOf<AutoCloseable>()
     private val client = createClient()
 
     /**
@@ -217,35 +219,21 @@ class DynamoDBClient @JvmOverloads constructor(
                     .apiCallTimeout(config.getApiCallTimeout().map { Duration.ofSeconds(it) }.orElse(null))
             }
             .build()
-        val assumeRoleRequest: AssumeRoleRequest = AssumeRoleRequest.builder()
-            .durationSeconds(3600)
-            .roleArn(roleARN)
-            .roleSessionName("curity-dynamodb-data-access")
+
+        // Assumes the role when credentials are first needed, and again before the temporary credentials expire.
+        val assumeRoleCredentialsProvider = StsAssumeRoleCredentialsProvider.builder()
+            .stsClient(stsClient)
+            .refreshRequest { request ->
+                request
+                    .durationSeconds(3600)
+                    .roleArn(roleARN)
+                    .roleSessionName("curity-dynamodb-data-access")
+            }
             .build()
 
-        return try {
-            // The client is only needed for this single call, so close it to release its connection pool.
-            val assumeRoleResult: AssumeRoleResponse = stsClient.use { it.assumeRole(assumeRoleRequest) }
-            if (!assumeRoleResult.sdkHttpResponse().isSuccessful) {
-                logger.warn(
-                    "AssumeRole Request sent but was not successful: {}",
-                    assumeRoleResult.sdkHttpResponse().statusText().get()
-                )
-                credentialsProvider //Returning the original credentials
-            } else {
-                val credentials: Credentials = assumeRoleResult.credentials()
-                val asc: AwsSessionCredentials = AwsSessionCredentials.create(
-                    credentials.accessKeyId(),
-                    credentials.secretAccessKey(),
-                    credentials.sessionToken()
-                )
-                logger.debug("AssumeRole Request successful: {}", assumeRoleResult.sdkHttpResponse().statusText())
-                StaticCredentialsProvider.create(asc) //returning temp credentials from the assumed role
-            }
-        } catch (e: Exception) {
-            logger.debug("AssumeRole Request failed: {}", e.message)
-            throw config.getExceptionFactory().internalServerException(ErrorCode.EXTERNAL_SERVICE_ERROR)
-        }
+        credentialsResources += assumeRoleCredentialsProvider
+        credentialsResources += stsClient
+        return assumeRoleCredentialsProvider
     }
 
     private fun getWebIdentityTokenFileCredentialsProvider(
@@ -349,6 +337,7 @@ class DynamoDBClient @JvmOverloads constructor(
 
     override fun close() {
         client.close()
+        credentialsResources.forEach { it.close() }
     }
 
     companion object {
