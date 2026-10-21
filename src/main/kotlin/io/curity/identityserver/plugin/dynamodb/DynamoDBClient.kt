@@ -122,17 +122,9 @@ class DynamoDBClient @JvmOverloads constructor(
                 throw IllegalStateException("DynamoDB configuration's access method is not valid")
             }
 
-        val httpClientBuilder = ApacheHttpClient.builder()
-        config.getMaxConnections().ifPresent { httpClientBuilder.maxConnections(it) }
-        config.getConnectionAcquisitionTimeout().ifPresent { httpClientBuilder.connectionAcquisitionTimeout(Duration.ofSeconds(it)) }
-        config.getConnectionTimeout().ifPresent { httpClientBuilder.connectionTimeout(Duration.ofSeconds(it)) }
-        config.getSocketTimeout().ifPresent { httpClientBuilder.socketTimeout(Duration.ofSeconds(it)) }
-        config.getConnectionMaxIdleTime().ifPresent { httpClientBuilder.connectionMaxIdleTime(Duration.ofSeconds(it)) }
-        config.getConnectionTimeToLive().ifPresent { httpClientBuilder.connectionTimeToLive(Duration.ofSeconds(it)) }
-
         val builder = DynamoDbClient.builder()
             .credentialsProvider(credentials)
-            .httpClientBuilder(httpClientBuilder)
+            .httpClientBuilder(createHttpClientBuilder())
 
         if (config.getEndpointOverride().isPresent) {
             builder.endpointOverride(URI.create(config.getEndpointOverride().get()))
@@ -163,6 +155,17 @@ class DynamoDBClient @JvmOverloads constructor(
         }
 
         return builder.build()
+    }
+
+    private fun createHttpClientBuilder(): ApacheHttpClient.Builder {
+        val httpClientBuilder = ApacheHttpClient.builder()
+        config.getMaxConnections().ifPresent { httpClientBuilder.maxConnections(it) }
+        config.getConnectionAcquisitionTimeout().ifPresent { httpClientBuilder.connectionAcquisitionTimeout(Duration.ofSeconds(it)) }
+        config.getConnectionTimeout().ifPresent { httpClientBuilder.connectionTimeout(Duration.ofSeconds(it)) }
+        config.getSocketTimeout().ifPresent { httpClientBuilder.socketTimeout(Duration.ofSeconds(it)) }
+        config.getConnectionMaxIdleTime().ifPresent { httpClientBuilder.connectionMaxIdleTime(Duration.ofSeconds(it)) }
+        config.getConnectionTimeToLive().ifPresent { httpClientBuilder.connectionTimeToLive(Duration.ofSeconds(it)) }
+        return httpClientBuilder
     }
 
     private fun getUsingProfile(
@@ -202,9 +205,17 @@ class DynamoDBClient @JvmOverloads constructor(
         credentialsProvider: AwsCredentialsProvider,
         roleARN: String
     ): AwsCredentialsProvider {
+        // Use the same HTTP client implementation and settings as the DynamoDB client, instead of whatever
+        // implementation the SDK would discover on the classpath.
         val stsClient: StsClient = StsClient.builder()
             .region(_awsRegion)
             .credentialsProvider(credentialsProvider)
+            .httpClientBuilder(createHttpClientBuilder())
+            .overrideConfiguration { c ->
+                c
+                    .apiCallAttemptTimeout(config.getApiCallAttemptTimeout().map { Duration.ofSeconds(it) }.orElse(null))
+                    .apiCallTimeout(config.getApiCallTimeout().map { Duration.ofSeconds(it) }.orElse(null))
+            }
             .build()
         val assumeRoleRequest: AssumeRoleRequest = AssumeRoleRequest.builder()
             .durationSeconds(3600)
@@ -213,7 +224,8 @@ class DynamoDBClient @JvmOverloads constructor(
             .build()
 
         return try {
-            val assumeRoleResult: AssumeRoleResponse = stsClient.assumeRole(assumeRoleRequest)
+            // The client is only needed for this single call, so close it to release its connection pool.
+            val assumeRoleResult: AssumeRoleResponse = stsClient.use { it.assumeRole(assumeRoleRequest) }
             if (!assumeRoleResult.sdkHttpResponse().isSuccessful) {
                 logger.warn(
                     "AssumeRole Request sent but was not successful: {}",
