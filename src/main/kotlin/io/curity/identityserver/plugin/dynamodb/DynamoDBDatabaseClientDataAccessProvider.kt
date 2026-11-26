@@ -27,12 +27,14 @@ import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributes
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.PRIMARY_CLIENT_AUTHENTICATION
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.PRIMARY_CREDENTIAL_MANAGER_ID
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.PRIMARY_MUTUAL_TLS_CLIENT_CERTIFICATE_ID
+import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.PRIMARY_WORKLOAD_IDENTITY_TRUSTED_ISSUER_IDS
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.REQUEST_OBJECT_BY_REFERENCE_HTTP_CLIENT_ID
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.ROPC_CREDENTIAL_MANAGER_ID
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.SECONDARY_ASYMMETRIC_KEY_ID
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.SECONDARY_CLIENT_AUTHENTICATION
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.SECONDARY_CREDENTIAL_MANAGER_ID
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.SECONDARY_MUTUAL_TLS_CLIENT_CERTIFICATE_ID
+import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.SECONDARY_WORKLOAD_IDENTITY_TRUSTED_ISSUER_IDS
 import io.curity.identityserver.plugin.dynamodb.query.BinaryAttributeExpression
 import io.curity.identityserver.plugin.dynamodb.query.BinaryAttributeOperator.Co
 import io.curity.identityserver.plugin.dynamodb.query.BinaryAttributeOperator.Eq
@@ -1172,6 +1174,18 @@ class DynamoDBDatabaseClientDataAccessProvider(
         ).addToNullable(
             item,
             (method as? ClientAuthenticationVerifier.CredentialManager)?.credentialManagerId
+        )
+
+        ListStringAttribute(
+            if (isPrimary) {
+                PRIMARY_WORKLOAD_IDENTITY_TRUSTED_ISSUER_IDS
+            } else {
+                SECONDARY_WORKLOAD_IDENTITY_TRUSTED_ISSUER_IDS
+            }
+        ).addToNullable(
+            item,
+            (method as? ClientAuthenticationVerifier.WorkloadIdentityFederationVerifier)?.workloadIdentityFederation
+                ?.jwtAssertion?.identities?.mapNotNull { it.trustedIssuer }?.distinct()
         )
     }
 }
