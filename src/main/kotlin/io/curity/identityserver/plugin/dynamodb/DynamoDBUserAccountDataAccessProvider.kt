@@ -181,7 +181,9 @@ class DynamoDBUserAccountDataAccessProvider(
 
         private val attributesToRemove = listOf(
             // these are SDK attribute names and not DynamoDB table attribute names
-            "active", "password", "userName", "id", "schemas"
+            "active", "password", "userName", "id", "schemas",
+            // credential policy state lives only in its own table attribute
+            AccountsTable.credentialAttributes.name
         )
 
         private val NO_LINK_DESCRIPTION: String? = null
@@ -1388,6 +1390,9 @@ class DynamoDBUserAccountDataAccessProvider(
                 else -> map[key] = value.s()
             }
         }
+
+        // never return credential policy state; older versions also left a copy of it in the 'attributes' JSON
+        map.remove(AccountsTable.credentialAttributes.name)
 
         if (attributesEnumeration.includeMeta()) {
             val zoneId = if (map["timezone"] != null) ZoneId.of(map["timezone"].toString()) else ZoneId.of("UTC")
