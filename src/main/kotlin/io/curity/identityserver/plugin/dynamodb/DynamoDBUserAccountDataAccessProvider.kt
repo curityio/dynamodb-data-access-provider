@@ -1389,6 +1389,9 @@ class DynamoDBUserAccountDataAccessProvider(
             }
         }
 
+        // never return credential policy state; older versions also left a copy of it in the 'attributes' JSON
+        map.remove(AccountsTable.credentialAttributes.name)
+
         if (attributesEnumeration.includeMeta()) {
             val zoneId = if (map["timezone"] != null) ZoneId.of(map["timezone"].toString()) else ZoneId.of("UTC")
 
