@@ -181,9 +181,7 @@ class DynamoDBUserAccountDataAccessProvider(
 
         private val attributesToRemove = listOf(
             // these are SDK attribute names and not DynamoDB table attribute names
-            "active", "password", "userName", "id", "schemas",
-            // credential policy state lives only in its own table attribute
-            AccountsTable.credentialAttributes.name
+            "active", "password", "userName", "id", "schemas"
         )
 
         private val NO_LINK_DESCRIPTION: String? = null

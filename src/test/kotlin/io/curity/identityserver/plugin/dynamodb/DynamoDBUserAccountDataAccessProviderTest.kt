@@ -178,23 +178,7 @@ class DynamoDBUserAccountDataAccessProviderTest {
     }
 
     @Test
-    fun `create does not store credential attributes sent by the caller`() {
-        dap.create(
-            AccountAttributes.fromMap(
-                mapOf(
-                    "userName" to USER_NAME, "active" to true, NICK_NAME_ATTRIBUTE to NICK_NAME,
-                    CREDENTIAL_ATTRIBUTES to STALE_CREDENTIAL_STATE
-                )
-            )
-        )
-
-        val profile = storedProfileAttributes()
-        Assertions.assertFalse(profile.contains(CREDENTIAL_ATTRIBUTES))
-        Assertions.assertEquals(NICK_NAME, profile[NICK_NAME_ATTRIBUTE].value)
-    }
-
-    @Test
-    fun `update keeps the credential attributes column and does not copy it to the profile attributes`() {
+    fun `update keeps the credential attributes column when the caller sends an attribute with that name`() {
         returnOnGetItem(accountItem(CREDENTIAL_STATE_COLUMN, PROFILE_WITH_COPY))
 
         dap.update(
@@ -207,8 +191,9 @@ class DynamoDBUserAccountDataAccessProviderTest {
             ResourceQuery.Exclusions.none()
         )
 
+        // for an account it is an attribute like any other
         val profile = storedProfileAttributes()
-        Assertions.assertFalse(profile.contains(CREDENTIAL_ATTRIBUTES))
+        Assertions.assertEquals(STALE_CREDENTIAL_STATE, profile[CREDENTIAL_ATTRIBUTES].value)
         Assertions.assertEquals(NICK_NAME, profile[NICK_NAME_ATTRIBUTE].value)
         assertWrittenItemsKeepCredentialStateColumn()
     }
