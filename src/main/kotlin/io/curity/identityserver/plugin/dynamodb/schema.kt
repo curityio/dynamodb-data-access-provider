@@ -453,16 +453,65 @@ class TenantAwarePartitionAndSortIndex<T1, T2>(
         return values.toMap()
     }
 
-    fun filterExpression(tenantId: TenantId) = if (tenantId.tenantId != null) {
-        "${tenantIdAttribute.hashName} = ${tenantIdAttribute.colonName}"
-    } else {
-        "attribute_not_exists(${tenantIdAttribute.hashName})"
-    }
+    fun filterExpression(tenantId: TenantId) = tenantIdConditionExpression(tenantIdAttribute, tenantId)
 
     override val expressionNameMap =
         sequenceOf(partitionAttribute, sortAttribute, tenantIdAttribute).map { it.hashName to it.name }.toMap()
 }
 
+/**
+ * Creates the tenant-matching rule for DynamoDB expressions: an equality on
+ * [tenantIdAttribute] for a named tenant, or its absence for the default (`null`) tenant, since
+ * [tenantId] is only written to an item when it is non-null.
+ */
+fun tenantIdConditionExpression(tenantIdAttribute: DynamoDBAttribute<*>, tenantId: TenantId) =
+    if (tenantId.tenantId != null) {
+        "${tenantIdAttribute.hashName} = ${tenantIdAttribute.colonName}"
+    } else {
+        "attribute_not_exists(${tenantIdAttribute.hashName})"
+    }
+
 fun <T> MutableMap<String, AttributeValue>.addAttr(attribute: DynamoDBAttribute<T>, value: T) {
     this[attribute.name] = attribute.toAttrValue(value)
+}
+
+/**
+ * DynamoDB's maximum primary-key value sizes: 2048 for a partition (hash) key, 1024 for a
+ * sort (range) key. See "Service, account, and table quotas in Amazon DynamoDB".
+ */
+const val MAX_PARTITION_KEY_VALUE_BYTES = 2048
+const val MAX_SORT_KEY_VALUE_BYTES = 1024
+
+/**
+ * Builds a DynamoDB primary-key map while validating each value against its role-specific maximum size.
+ *
+ * A value larger than the limit can only originate from unvalidated external input (e.g. an oversized
+ * `client_id` at the token endpoint) and can never match a stored item, since DynamoDB enforces the same
+ * limits on writes. Rejecting it locally — with an AWS-free exception — avoids the leaky AWS
+ * `ValidationException` (carrying the data store name, AWS error codes, request ids and internal limits)
+ * that DynamoDB would otherwise return and that could be rendered into the HTTP response body when an
+ * OAuth profile exposes detailed error messages. (IS-11420)
+ *
+ * @param partition the partition (hash) key name/value pair, validated against [MAX_PARTITION_KEY_VALUE_BYTES].
+ * @param sort the optional sort (range) key name/value pair, validated against [MAX_SORT_KEY_VALUE_BYTES].
+ */
+fun primaryKeyOf(
+    partition: Pair<String, AttributeValue>,
+    sort: Pair<String, AttributeValue>? = null
+): Map<String, AttributeValue> {
+    requireKeyValueWithinSizeLimit(partition.second, MAX_PARTITION_KEY_VALUE_BYTES)
+    return if (sort == null) {
+        mapOf(partition)
+    } else {
+        requireKeyValueWithinSizeLimit(sort.second, MAX_SORT_KEY_VALUE_BYTES)
+        mapOf(partition, sort)
+    }
+}
+
+/** @throws KeyValueTooLargeException if [value] is a string whose UTF-8 encoding exceeds [maxBytes]. */
+private fun requireKeyValueWithinSizeLimit(value: AttributeValue, maxBytes: Int) {
+    val string = value.s() ?: return
+    if (string.length > maxBytes || string.toByteArray(Charsets.UTF_8).size > maxBytes) {
+        throw KeyValueTooLargeException()
+    }
 }

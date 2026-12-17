@@ -25,6 +25,7 @@ import se.curity.identityserver.sdk.config.annotation.RangeConstraint
 import se.curity.identityserver.sdk.service.ExceptionFactory
 import se.curity.identityserver.sdk.service.Json
 import se.curity.identityserver.sdk.service.authentication.TenantId
+import se.curity.identityserver.sdk.service.reporting.MetricsCollector
 import java.util.Optional
 
 interface DynamoDBDataAccessProviderConfiguration : Configuration {
@@ -143,6 +144,24 @@ interface DynamoDBDataAccessProviderConfiguration : Configuration {
     @Description("Amount of time in seconds to wait for each individual request to complete. If not set, DynamoDB's default is used.")
     fun getApiCallAttemptTimeout(): Optional<@RangeConstraint(min = 0.0) Long>
 
+    @Description("Maximum number of connections in the HTTP connection pool. If not set, the AWS SDK default of 50 is used.")
+    fun getMaxConnections(): Optional<@RangeConstraint(min = 1.0, max = Int.MAX_VALUE.toDouble()) Int>
+
+    @Description("Amount of time in seconds to wait to acquire a connection from the HTTP connection pool. If not set, the AWS SDK default of 10 seconds is used.")
+    fun getConnectionAcquisitionTimeout(): Optional<@RangeConstraint(min = 1.0) Long>
+
+    @Description("Amount of time in seconds to establish a connection to DynamoDB. If not set, the AWS SDK default of 2 seconds is used.")
+    fun getConnectionTimeout(): Optional<@RangeConstraint(min = 1.0) Long>
+
+    @Description("Amount of time in seconds to wait for data over an established connection before timing out. If not set, the AWS SDK default of 30 seconds is used.")
+    fun getSocketTimeout(): Optional<@RangeConstraint(min = 1.0) Long>
+
+    @Description("Maximum time in seconds a connection may sit idle in the pool before being closed. If not set, the AWS SDK default of 60 seconds is used.")
+    fun getConnectionMaxIdleTime(): Optional<@RangeConstraint(min = 1.0) Long>
+
+    @Description("Maximum lifetime in seconds of a connection in the pool, regardless of activity. If not set, connections have no maximum lifetime.")
+    fun getConnectionTimeToLive(): Optional<@RangeConstraint(min = 1.0) Long>
+
     @Description("Table name prefix. If defined, all the DynamoDB tables used by this plugin will have this string prefixed into the name")
     fun getTableNamePrefix(): Optional<String>
 
@@ -156,11 +175,17 @@ interface DynamoDBDataAccessProviderConfiguration : Configuration {
     @Name("delegation-attributes-from-custom-claim-values")
     fun getDelegationAttributesFromCustomClaimValues(): List<String>
 
+    @Description("Whether HTTP client metrics are published by the server. Exposes connection pool state and API call timing per data source.")
+    @DefaultBoolean(false)
+    fun getEnableHttpClientMetrics(): Boolean
+
     // Services
 
     fun getExceptionFactory(): ExceptionFactory
 
     fun getJsonHandler(): Json
+
+    fun getMetricsCollector(): MetricsCollector
 
     fun getTenantId(): TenantId
 }

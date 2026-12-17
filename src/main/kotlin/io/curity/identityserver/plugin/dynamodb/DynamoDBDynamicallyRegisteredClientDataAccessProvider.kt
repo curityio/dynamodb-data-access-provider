@@ -113,7 +113,7 @@ class DynamoDBDynamicallyRegisteredClientDataAccessProvider(
             )
         )
 
-        fun primaryKey(value: String) = mapOf(clientId.toNameValuePair(value))
+        fun primaryKey(value: String) = primaryKeyOf(clientId.toNameValuePair(value))
     }
 
     private fun DynamoDBItem.toAttributes(): DynamicallyRegisteredClientAttributes {
@@ -189,9 +189,15 @@ class DynamoDBDynamicallyRegisteredClientDataAccessProvider(
     override fun getByClientId(clientId: String): DynamicallyRegisteredClientAttributes? {
         logger.debug("Getting dynamic client with id: {}", clientId)
 
+        val key = try {
+            DcrTable.primaryKey(clientId)
+        } catch (_: KeyValueTooLargeException) {
+            logger.debug("Rejecting oversized key value, treating as not found")
+            return null
+        }
         val request = GetItemRequest.builder()
             .tableName(DcrTable.name(_configuration))
-            .key(DcrTable.primaryKey(clientId))
+            .key(key)
             .consistentRead(true)
             .build()
 

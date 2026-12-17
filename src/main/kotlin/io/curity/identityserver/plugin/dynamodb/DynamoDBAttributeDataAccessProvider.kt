@@ -16,6 +16,7 @@
 package io.curity.identityserver.plugin.dynamodb
 
 import io.curity.identityserver.plugin.dynamodb.configuration.DynamoDBDataAccessProviderConfiguration
+import org.slf4j.LoggerFactory
 import se.curity.identityserver.sdk.attribute.AttributeTableView
 import se.curity.identityserver.sdk.attribute.Attributes
 import se.curity.identityserver.sdk.datasource.AttributeDataAccessProvider
@@ -34,9 +35,15 @@ class DynamoDBAttributeDataAccessProvider(
     }
 
     override fun getAttributes(subject: String): AttributeTableView {
+        val key = try {
+            primaryKeyOf(AccountsTable.pk.uniqueKeyEntryFor(AccountsTable.userName, _tenantId, subject))
+        } catch (_: KeyValueTooLargeException) {
+            _logger.debug("Rejecting oversized key value, treating as not found")
+            return AttributeTableView.empty()
+        }
         val accountQuery = GetItemRequest.builder()
             .tableName(AccountsTable.name(_configuration))
-            .key(mapOf(AccountsTable.pk.uniqueKeyEntryFor(AccountsTable.userName, _tenantId, subject)))
+            .key(key)
             .build()
 
         val accountQueryResult = _dynamoDBClient.getItem(accountQuery)
@@ -70,6 +77,7 @@ class DynamoDBAttributeDataAccessProvider(
     }
 
     companion object {
+        private val _logger = LoggerFactory.getLogger(DynamoDBAttributeDataAccessProvider::class.java)
         private val AccountsTable = DynamoDBUserAccountDataAccessProvider.AccountsTable
         private val LinksTable = DynamoDBUserAccountDataAccessProvider.LinksTable
 
