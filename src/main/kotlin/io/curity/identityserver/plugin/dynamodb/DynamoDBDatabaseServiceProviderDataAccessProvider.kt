@@ -218,7 +218,7 @@ class DynamoDBDatabaseServiceProviderDataAccessProvider(
 
         // Return primary key for provided values
         fun primaryKey(pkValue: String, skValue: String) =
-            mapOf(profileId.toNameValuePair(pkValue), serviceProviderIdKey.toNameValuePair(skValue))
+            primaryKeyOf(profileId.toNameValuePair(pkValue), serviceProviderIdKey.toNameValuePair(skValue))
     }
 
     override fun getServiceProviderById(serviceProviderId: String, profileId: String): DatabaseServiceProviderAttributes? {
@@ -228,9 +228,15 @@ class DynamoDBDatabaseServiceProviderDataAccessProvider(
     }
 
     private fun getItemById(serviceProviderId: String, profileId: String): DynamoDBItem? {
+        val key = try {
+            DatabaseServiceProvidersTable.primaryKey(profileId, serviceProviderId)
+        } catch (_: KeyValueTooLargeException) {
+            logger.debug("Rejecting oversized key value, treating as not found")
+            return null
+        }
         val request = GetItemRequest.builder()
             .tableName(tableName())
-            .key(DatabaseServiceProvidersTable.primaryKey(profileId, serviceProviderId))
+            .key(key)
             .consistentRead(true)
             .build()
 

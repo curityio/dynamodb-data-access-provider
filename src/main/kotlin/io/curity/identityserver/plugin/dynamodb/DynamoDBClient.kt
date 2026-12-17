@@ -16,6 +16,7 @@
 package io.curity.identityserver.plugin.dynamodb
 
 import io.curity.identityserver.plugin.dynamodb.configuration.DynamoDBDataAccessProviderConfiguration
+import io.curity.identityserver.plugin.dynamodb.metrics.DynamoDBHttpMetricPublisher
 import io.curity.identityserver.plugin.dynamodb.query.UnsupportedQueryException
 import org.apache.http.conn.HttpHostConnectException
 import org.slf4j.Logger
@@ -23,11 +24,9 @@ import org.slf4j.LoggerFactory
 import se.curity.identityserver.sdk.alarm.ExternalServiceFailedAuthenticationAlarmException
 import se.curity.identityserver.sdk.alarm.ExternalServiceFailedCommunicationAlarmException
 import se.curity.identityserver.sdk.alarm.ExternalServiceFailedConnectionAlarmException
-import se.curity.identityserver.sdk.errors.ErrorCode
 import se.curity.identityserver.sdk.plugin.ManagedObject
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider
-import software.amazon.awssdk.auth.credentials.AwsSessionCredentials
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider
 import software.amazon.awssdk.auth.credentials.InstanceProfileCredentialsProvider
 import software.amazon.awssdk.auth.credentials.ProfileCredentialsProvider
@@ -39,6 +38,7 @@ import software.amazon.awssdk.core.retry.RetryPolicy
 import software.amazon.awssdk.core.retry.conditions.AndRetryCondition
 import software.amazon.awssdk.core.retry.conditions.RetryCondition
 import software.amazon.awssdk.core.retry.conditions.SdkRetryCondition
+import software.amazon.awssdk.http.apache.ApacheHttpClient
 import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.CreateTableRequest
@@ -65,26 +65,41 @@ import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemResponse
 import software.amazon.awssdk.services.dynamodb.waiters.DynamoDbWaiter
 import software.amazon.awssdk.services.sts.StsClient
-import software.amazon.awssdk.services.sts.model.AssumeRoleRequest
-import software.amazon.awssdk.services.sts.model.AssumeRoleResponse
-import software.amazon.awssdk.services.sts.model.Credentials
+import software.amazon.awssdk.services.sts.auth.StsAssumeRoleCredentialsProvider
 import java.net.URI
 import java.time.Duration
-
+import java.util.concurrent.ConcurrentHashMap
 
 class DynamoDBClient @JvmOverloads constructor(
     private val config: DynamoDBDataAccessProviderConfiguration,
     featuresToCheck: Collection<DynamoDBSchemaFeatureCheck> = listOf()
 ) : ManagedObject<DynamoDBDataAccessProviderConfiguration>(config) {
     private val _awsRegion = Region.of(config.getAwsRegion().awsRegion)
+
+    /**
+     * Resources backing the credentials provider, closed together with [client] as the SDK does not close
+     * credentials providers given to it.
+     */
+    private val credentialsResources = mutableListOf<AutoCloseable>()
     private val client = createClient()
 
     /**
-     * Stores all features which have been explicitly checked and not found.
+     * Retained so optional features whose backing schema was absent at startup can be re-checked
+     * later via [supportsFeatureWithRefresh] — e.g. once an upgrade script has added a GSI to an
+     * existing deployment.
      */
-    private val unsupportedFeatures: Set<String> = featuresToCheck.map {
-        it.featureId() to it.checkFeature(client)
-    }.filter { !it.second }.map { it.first }.toSet()
+    private val featureChecksById: Map<String, DynamoDBSchemaFeatureCheck> =
+        featuresToCheck.associateBy { it.featureId() }
+
+    /**
+     * Features which have been explicitly checked and not found. Mutable so a feature can be
+     * promoted from "unsupported" to "supported" at runtime (see [supportsFeatureWithRefresh]).
+     */
+    private val unsupportedFeatures: MutableSet<String> = ConcurrentHashMap.newKeySet<String>().apply {
+        featuresToCheck.forEach { check ->
+            if (!check.checkFeature(client)) add(check.featureId())
+        }
+    }
 
     private fun createClient(): DynamoDbClient {
         val accessMethod = config.getDynamodbAccessMethod()
@@ -111,6 +126,7 @@ class DynamoDBClient @JvmOverloads constructor(
 
         val builder = DynamoDbClient.builder()
             .credentialsProvider(credentials)
+            .httpClientBuilder(createHttpClientBuilder())
 
         if (config.getEndpointOverride().isPresent) {
             builder.endpointOverride(URI.create(config.getEndpointOverride().get()))
@@ -121,6 +137,11 @@ class DynamoDBClient @JvmOverloads constructor(
             c
                 .apiCallAttemptTimeout(config.getApiCallAttemptTimeout().map { Duration.ofSeconds(it) }.orElse(null))
                 .apiCallTimeout(config.getApiCallTimeout().map { Duration.ofSeconds(it) }.orElse(null))
+                .apply {
+                    if (config.getEnableHttpClientMetrics()) {
+                        addMetricPublisher(DynamoDBHttpMetricPublisher(config.getMetricsCollector(), config.id()))
+                    }
+                }
                 .retryPolicy(
                     RetryPolicy.builder().retryCondition(
                         // Retry on SDK defaults for all requests but DescribeTableRequest ones.
@@ -136,6 +157,17 @@ class DynamoDBClient @JvmOverloads constructor(
         }
 
         return builder.build()
+    }
+
+    private fun createHttpClientBuilder(): ApacheHttpClient.Builder {
+        val httpClientBuilder = ApacheHttpClient.builder()
+        config.getMaxConnections().ifPresent { httpClientBuilder.maxConnections(it) }
+        config.getConnectionAcquisitionTimeout().ifPresent { httpClientBuilder.connectionAcquisitionTimeout(Duration.ofSeconds(it)) }
+        config.getConnectionTimeout().ifPresent { httpClientBuilder.connectionTimeout(Duration.ofSeconds(it)) }
+        config.getSocketTimeout().ifPresent { httpClientBuilder.socketTimeout(Duration.ofSeconds(it)) }
+        config.getConnectionMaxIdleTime().ifPresent { httpClientBuilder.connectionMaxIdleTime(Duration.ofSeconds(it)) }
+        config.getConnectionTimeToLive().ifPresent { httpClientBuilder.connectionTimeToLive(Duration.ofSeconds(it)) }
+        return httpClientBuilder
     }
 
     private fun getUsingProfile(
@@ -175,38 +207,33 @@ class DynamoDBClient @JvmOverloads constructor(
         credentialsProvider: AwsCredentialsProvider,
         roleARN: String
     ): AwsCredentialsProvider {
+        // Use the same HTTP client implementation and settings as the DynamoDB client, instead of whatever
+        // implementation the SDK would discover on the classpath.
         val stsClient: StsClient = StsClient.builder()
             .region(_awsRegion)
             .credentialsProvider(credentialsProvider)
-            .build()
-        val assumeRoleRequest: AssumeRoleRequest = AssumeRoleRequest.builder()
-            .durationSeconds(3600)
-            .roleArn(roleARN)
-            .roleSessionName("curity-dynamodb-data-access")
+            .httpClientBuilder(createHttpClientBuilder())
+            .overrideConfiguration { c ->
+                c
+                    .apiCallAttemptTimeout(config.getApiCallAttemptTimeout().map { Duration.ofSeconds(it) }.orElse(null))
+                    .apiCallTimeout(config.getApiCallTimeout().map { Duration.ofSeconds(it) }.orElse(null))
+            }
             .build()
 
-        return try {
-            val assumeRoleResult: AssumeRoleResponse = stsClient.assumeRole(assumeRoleRequest)
-            if (!assumeRoleResult.sdkHttpResponse().isSuccessful) {
-                logger.warn(
-                    "AssumeRole Request sent but was not successful: {}",
-                    assumeRoleResult.sdkHttpResponse().statusText().get()
-                )
-                credentialsProvider //Returning the original credentials
-            } else {
-                val credentials: Credentials = assumeRoleResult.credentials()
-                val asc: AwsSessionCredentials = AwsSessionCredentials.create(
-                    credentials.accessKeyId(),
-                    credentials.secretAccessKey(),
-                    credentials.sessionToken()
-                )
-                logger.debug("AssumeRole Request successful: {}", assumeRoleResult.sdkHttpResponse().statusText())
-                StaticCredentialsProvider.create(asc) //returning temp credentials from the assumed role
+        // Assumes the role when credentials are first needed, and again before the temporary credentials expire.
+        val assumeRoleCredentialsProvider = StsAssumeRoleCredentialsProvider.builder()
+            .stsClient(stsClient)
+            .refreshRequest { request ->
+                request
+                    .durationSeconds(3600)
+                    .roleArn(roleARN)
+                    .roleSessionName("curity-dynamodb-data-access")
             }
-        } catch (e: Exception) {
-            logger.debug("AssumeRole Request failed: {}", e.message)
-            throw config.getExceptionFactory().internalServerException(ErrorCode.EXTERNAL_SERVICE_ERROR)
-        }
+            .build()
+
+        credentialsResources += assumeRoleCredentialsProvider
+        credentialsResources += stsClient
+        return assumeRoleCredentialsProvider
     }
 
     private fun getWebIdentityTokenFileCredentialsProvider(
@@ -258,6 +285,27 @@ class DynamoDBClient @JvmOverloads constructor(
      */
     fun supportsFeature(featureId: String): Boolean = !unsupportedFeatures.contains(featureId)
 
+    /**
+     * Returns true if the feature is supported, performing a fresh check when the cached value is
+     * "unsupported". This should be used for optional features that can be enabled on an existing deployment
+     * at runtime (e.g. a GSI added by an upgrade script without restarting the server) so the new
+     * capability is picked up automatically.
+     *
+     * Fast path (feature already known to be supported) is identical to [supportsFeature]. The
+     * slow path is only paid until the underlying check succeeds, at which point the cache is
+     * promoted and subsequent calls are fast.
+     */
+    fun supportsFeatureWithRefresh(featureId: String): Boolean {
+        if (featureId !in unsupportedFeatures) return true
+        val check = featureChecksById[featureId] ?: return true
+        return if (check.checkFeature(client)) {
+            unsupportedFeatures.remove(featureId)
+            true
+        } else {
+            false
+        }
+    }
+
     fun transactionWriteItems(request: TransactWriteItemsRequest): TransactWriteItemsResponse =
         client.call { transactWriteItems(request) }
 
@@ -289,6 +337,7 @@ class DynamoDBClient @JvmOverloads constructor(
 
     override fun close() {
         client.close()
+        credentialsResources.forEach { it.close() }
     }
 
     companion object {

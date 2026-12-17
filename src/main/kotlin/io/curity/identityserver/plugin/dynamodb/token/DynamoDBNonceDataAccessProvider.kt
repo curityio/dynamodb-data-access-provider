@@ -18,6 +18,7 @@ package io.curity.identityserver.plugin.dynamodb.token
 import io.curity.identityserver.plugin.dynamodb.DynamoDBClient
 import io.curity.identityserver.plugin.dynamodb.NumberLongAttribute
 import io.curity.identityserver.plugin.dynamodb.StringAttribute
+import io.curity.identityserver.plugin.dynamodb.primaryKeyOf
 import io.curity.identityserver.plugin.dynamodb.Table
 import io.curity.identityserver.plugin.dynamodb.UpdateExpressionsBuilder
 import io.curity.identityserver.plugin.dynamodb.configuration.DynamoDBDataAccessProviderConfiguration
@@ -46,7 +47,7 @@ class DynamoDBNonceDataAccessProvider(
         val consumedAt = NumberLongAttribute("consumedAt")
         val deletableAt = NumberLongAttribute("deletableAt")
 
-        fun key(nonce: String) = mapOf(this.nonce.toNameValuePair(nonce))
+        fun key(nonce: String) = primaryKeyOf(this.nonce.toNameValuePair(nonce))
     }
 
     override fun getNonce(nonce: String): NonceState? {

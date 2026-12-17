@@ -37,7 +37,7 @@ class DynamoDBSessionDataAccessProvider(
         val expiresAt = NumberLongAttribute("expiresAt")
         val deletableAt = NumberLongAttribute("deletableAt")
 
-        fun key(id: String) = mapOf(this.id.toNameValuePair(id))
+        fun key(id: String) = primaryKeyOf(this.id.toNameValuePair(id))
     }
 
     override fun getSessionById(id: String): Session? {

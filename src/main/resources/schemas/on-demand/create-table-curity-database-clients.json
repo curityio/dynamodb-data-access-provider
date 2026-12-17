@@ -23,6 +23,10 @@
       "AttributeType": "S"
     },
     {
+      "AttributeName" : "tag_client_name_key",
+      "AttributeType": "S"
+    },
+    {
       "AttributeName": "created",
       "AttributeType": "N"
     },
@@ -248,6 +252,31 @@
         {
           "KeyType": "RANGE",
           "AttributeName" : "client_name"
+        }
+      ]
+    },
+    {
+      "IndexName" : "tag-client_name_key-index",
+      "Projection": {
+        "ProjectionType" : "INCLUDE",
+        "NonKeyAttributes" : [
+          "client_id",
+          "client_name",
+          "status",
+          "tags",
+          "created",
+          "lastModified",
+          "attributes"
+        ]
+      },
+      "KeySchema": [
+        {
+          "KeyType": "HASH",
+          "AttributeName" : "tag_key"
+        },
+        {
+          "KeyType": "RANGE",
+          "AttributeName" : "tag_client_name_key"
         }
       ]
     }

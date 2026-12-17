@@ -22,20 +22,22 @@ import io.curity.identityserver.plugin.dynamodb.DynamoDBDatabaseClientDataAccess
 import io.curity.identityserver.plugin.dynamodb.DynamoDBDatabaseServiceProviderDataAccessProvider
 import io.curity.identityserver.plugin.dynamodb.DynamoDBDeviceDataAccessProvider
 import io.curity.identityserver.plugin.dynamodb.DynamoDBDynamicallyRegisteredClientDataAccessProvider
+import io.curity.identityserver.plugin.dynamodb.DynamoDBPersistentJobDataAccessProvider
 import io.curity.identityserver.plugin.dynamodb.DynamoDBSecondaryIndexFeatureCheck
 import io.curity.identityserver.plugin.dynamodb.DynamoDBSessionDataAccessProvider
 import io.curity.identityserver.plugin.dynamodb.DynamoDBUserAccountDataAccessProvider
+import io.curity.identityserver.plugin.dynamodb.DynamoDBDatabaseClientDataAccessProvider.DatabaseClientsTable
 import io.curity.identityserver.plugin.dynamodb.DynamoDBUserAccountDataAccessProvider.AccountsTable
 import io.curity.identityserver.plugin.dynamodb.configuration.DynamoDBDataAccessProviderConfiguration
 import io.curity.identityserver.plugin.dynamodb.token.DynamoDBDelegationDataAccessProvider
 import io.curity.identityserver.plugin.dynamodb.token.DynamoDBNonceDataAccessProvider
 import io.curity.identityserver.plugin.dynamodb.token.DynamoDBTokenDataAccessProvider
-import se.curity.identityserver.sdk.Nullable
 import se.curity.identityserver.sdk.datasource.AttributeDataAccessProvider
 import se.curity.identityserver.sdk.datasource.DatabaseClientDataAccessProvider
 import se.curity.identityserver.sdk.datasource.DatabaseServiceProviderDataAccessProvider
 import se.curity.identityserver.sdk.datasource.DelegationDataAccessProvider
 import se.curity.identityserver.sdk.datasource.NonceDataAccessProvider
+import se.curity.identityserver.sdk.datasource.PersistentJobDataAccessProvider
 import se.curity.identityserver.sdk.datasource.SessionDataAccessProvider
 import se.curity.identityserver.sdk.datasource.TokenDataAccessProvider
 import se.curity.identityserver.sdk.plugin.ManagedObject
@@ -80,14 +82,22 @@ class DynamoDBDataAccessProviderDescriptor :
     override fun getDatabaseServiceProviderDataAccessProvider(): Class<out DatabaseServiceProviderDataAccessProvider> =
         DynamoDBDatabaseServiceProviderDataAccessProvider::class.java
 
+    override fun getJobDataAccessProvider(): Class<out PersistentJobDataAccessProvider> =
+        DynamoDBPersistentJobDataAccessProvider::class.java
+
     override fun createManagedObject(configuration: DynamoDBDataAccessProviderConfiguration):
             Optional<out ManagedObject<DynamoDBDataAccessProviderConfiguration>> {
         val accountsTableName = AccountsTable.name(configuration)
+        val databaseClientsTableName = DatabaseClientsTable.name(configuration)
         val featuresToCheck = listOf(
             // Since Curity 8.0.0: two global secondary indexes were created on the curity-accounts table.
             // Presence of the userNameInitial-userName-index implies that start_with search on userName or email
             // is possible in the underlying DynamoDB database.
-            DynamoDBSecondaryIndexFeatureCheck(accountsTableName, AccountsTable.userNameInitialUserNameIndex)
+            DynamoDBSecondaryIndexFeatureCheck(accountsTableName, AccountsTable.userNameInitialUserNameIndex),
+            // Since Curity 11.3: tag-client_name_key-index was added to the curity-database-clients table.
+            // Presence of this index enables combined tag and search-term filtering in searchDatabaseClients.
+            // Run the 11.3 DynamoDB upgrade scripts to add this index to existing tables.
+            DynamoDBSecondaryIndexFeatureCheck(databaseClientsTableName, DatabaseClientsTable.tagClientNameKeyIndex)
         )
         return Optional.of(DynamoDBClient(configuration, featuresToCheck))
     }

@@ -27,12 +27,14 @@ import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributes
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.PRIMARY_CLIENT_AUTHENTICATION
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.PRIMARY_CREDENTIAL_MANAGER_ID
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.PRIMARY_MUTUAL_TLS_CLIENT_CERTIFICATE_ID
+import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.PRIMARY_WORKLOAD_IDENTITY_TRUSTED_ISSUER_IDS
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.REQUEST_OBJECT_BY_REFERENCE_HTTP_CLIENT_ID
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.ROPC_CREDENTIAL_MANAGER_ID
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.SECONDARY_ASYMMETRIC_KEY_ID
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.SECONDARY_CLIENT_AUTHENTICATION
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.SECONDARY_CREDENTIAL_MANAGER_ID
 import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.SECONDARY_MUTUAL_TLS_CLIENT_CERTIFICATE_ID
+import io.curity.identityserver.plugin.dynamodb.helpers.DatabaseClientAttributesHelper.SECONDARY_WORKLOAD_IDENTITY_TRUSTED_ISSUER_IDS
 import io.curity.identityserver.plugin.dynamodb.query.BinaryAttributeExpression
 import io.curity.identityserver.plugin.dynamodb.query.BinaryAttributeOperator.Co
 import io.curity.identityserver.plugin.dynamodb.query.BinaryAttributeOperator.Eq
@@ -102,6 +104,7 @@ class DynamoDBDatabaseClientDataAccessProvider(
 
     object DatabaseClientsTable : TableWithCapabilities("curity-database-clients") {
         const val CLIENT_NAME_KEY = "client_name_key"
+        const val TAG_CLIENT_NAME_KEY = "tag_client_name_key"
         const val CLIENT_ID_KEY = "client_id_key"
         const val TAG_KEY = "tag_key"
         const val VERSION = "version"
@@ -114,6 +117,7 @@ class DynamoDBDatabaseClientDataAccessProvider(
             Pair(DatabaseClientAttributesHelper.PROFILE_ID, false),
             Pair(CLIENT_ID_KEY, false),
             Pair(CLIENT_NAME_KEY, true),
+            Pair(TAG_CLIENT_NAME_KEY, true),
             Pair(TAG_KEY, true),
             Pair(VERSION, false),
         )
@@ -127,9 +131,17 @@ class DynamoDBDatabaseClientDataAccessProvider(
             override fun uniquenessValueFrom(value: String) = value
         }
 
-        // DynamoDB-specific, composite string made up of profileId and clientName
-        // PK for clientName-based GSIs
+        // DynamoDB-specific, composite string made up of profileId and clientName.
+        // Set on the main item only. Used as PK for clientName-based GSIs and as SK for lsi-client_name-index.
         val clientNameKey = object : UniqueStringAttribute(CLIENT_NAME_KEY, "") {
+            override fun uniquenessValueFrom(value: String) = value
+        }
+
+        // DynamoDB-specific, composite string made up of profileId and clientName, identical in value to
+        // clientNameKey but set on secondary (tag) items only. Stored under a separate attribute name so that
+        // secondary items do not appear in lsi-client_name-index, which would duplicate clients when listing
+        // by profile. Used as SK for the tag-client_name_key-index (combined tag+name filtering).
+        val tagClientNameKey = object : UniqueStringAttribute(TAG_CLIENT_NAME_KEY, "") {
             override fun uniquenessValueFrom(value: String) = value
         }
 
@@ -198,6 +210,8 @@ class DynamoDBDatabaseClientDataAccessProvider(
             PartitionAndSortIndex("tag-lastModified-index", tagKey, updated)
         private val tagClientNameIndex =
             PartitionAndSortIndex("tag-client_name-index", tagKey, clientName)
+        val tagClientNameKeyIndex =
+            PartitionAndSortIndex("tag-client_name_key-index", tagKey, tagClientNameKey)
 
         // LSIs
         private val lsiCreatedIndex =
@@ -241,6 +255,7 @@ class DynamoDBDatabaseClientDataAccessProvider(
                 Index.from(tagCreatedIndex, ProjectionType.INCLUDE, projectedAttributesForCreatedSortKey),
                 Index.from(tagUpdatedIndex, ProjectionType.INCLUDE, projectedAttributesForUpdatedSortKey),
                 Index.from(tagClientNameIndex, ProjectionType.INCLUDE, projectedAttributesForClientNameSortKey),
+                Index.from(tagClientNameKeyIndex, ProjectionType.INCLUDE, projectedAttributesForClientNameKeySortKey),
                 Index.from(lsiCreatedIndex, ProjectionType.INCLUDE, projectedAttributesForCreatedSortKey),
                 Index.from(lsiUpdatedIndex, ProjectionType.INCLUDE, projectedAttributesForUpdatedSortKey),
                 Index.from(lsiClientNameIndex, ProjectionType.INCLUDE, projectedAttributesForClientNameKeySortKey),
@@ -250,6 +265,7 @@ class DynamoDBDatabaseClientDataAccessProvider(
                 CLIENT_ID_KEY to clientIdKey,
                 DatabaseClientAttributeKeys.CLIENT_ID to clientId,
                 CLIENT_NAME_KEY to clientNameKey,
+                TAG_CLIENT_NAME_KEY to tagClientNameKey,
                 DatabaseClientAttributeKeys.NAME to clientName,
                 TAG_KEY to tagKey,
                 DatabaseClientAttributeKeys.TAGS to tags,
@@ -259,13 +275,17 @@ class DynamoDBDatabaseClientDataAccessProvider(
                 DatabaseClientAttributesHelper.ATTRIBUTES to attributes,
             )
         ) {
-            override fun getGsiCount() = 6
-            override fun getLsiCount() = 3
+            private val TABLE_PARTITION_ATTR = profileId
+
+            override fun getGsiCount() = indexes.count { it.partitionAttribute != TABLE_PARTITION_ATTR  }
+
+            // minus - 1 to ignore the tables main index
+            override fun getLsiCount() = indexes.count { it.partitionAttribute == TABLE_PARTITION_ATTR  } - 1
         }
 
         // Return primary key for provided values
         fun primaryKey(pkValue: String, skValue: String) =
-            mapOf(profileId.toNameValuePair(pkValue), clientIdKey.toNameValuePair(skValue))
+            primaryKeyOf(profileId.toNameValuePair(pkValue), clientIdKey.toNameValuePair(skValue))
     }
 
     override fun getClientById(clientId: String, profileId: String): DatabaseClientAttributes? {
@@ -275,9 +295,15 @@ class DynamoDBDatabaseClientDataAccessProvider(
     }
 
     private fun getItemById(clientId: String, profileId: String): DynamoDBItem? {
+        val key = try {
+            DatabaseClientsTable.primaryKey(profileId, clientId)
+        } catch (_: KeyValueTooLargeException) {
+            logger.debug("Rejecting oversized key value, treating as not found")
+            return null
+        }
         val request = GetItemRequest.builder()
             .tableName(tableName())
-            .key(DatabaseClientsTable.primaryKey(profileId, clientId))
+            .key(key)
             .consistentRead(true)
             .build()
 
@@ -330,6 +356,15 @@ class DynamoDBDatabaseClientDataAccessProvider(
                     DatabaseClientsTable.tagKey.toAttrValue(
                         DatabaseClientsTable.tagKeyFor(profileId, ""))
                 ).takeIf { attributes.tags.isNullOrEmpty() },
+                // For untagged clients also project the main item into tag-client_name_key-index
+                // (PK=tagKey="{profileId}#", SK=tagClientNameKey) so that combined searchTerms + empty
+                // tags queries can find them. Mirrors secondaryItemAttributes for tagged items.
+                Pair(
+                    DatabaseClientsTable.tagClientNameKey.name,
+                    DatabaseClientsTable.tagClientNameKey.toAttrValue(
+                        DatabaseClientsTable.clientNameKeyFor(profileId, attributes.name)
+                    )
+                ).takeIf { attributes.tags.isNullOrEmpty() && attributes.name.isNotEmpty() },
             ).toMap(),
             transactionItems,
             writeConditionExpression
@@ -340,22 +375,7 @@ class DynamoDBDatabaseClientDataAccessProvider(
             addTransactionItem(
                 commonItem,
                 // Secondary item's specific attributes
-                mapOf(
-                    // Add composite clientIdKey as SK for base table
-                    Pair(
-                        DatabaseClientsTable.clientIdKey.name,
-                        DatabaseClientsTable.clientIdKey.toAttrValue(
-                            DatabaseClientsTable.clientIdKeyFor(attributes.clientId, tag)
-                        )
-                    ),
-                    // Add composite tagKey as PK for tag-based GSIs
-                    Pair(
-                        DatabaseClientsTable.tagKey.name,
-                        DatabaseClientsTable.tagKey.toAttrValue(
-                            DatabaseClientsTable.tagKeyFor(profileId, tag)
-                        )
-                    ),
-                ),
+                secondaryItemAttributes(profileId, attributes.clientId, tag, attributes.name),
                 transactionItems,
                 writeConditionExpression
             )
@@ -447,88 +467,76 @@ class DynamoDBDatabaseClientDataAccessProvider(
                         DatabaseClientsTable.tagKeyFor(profileId, "")
                     )
                 ).takeIf { attributes.tags.isNullOrEmpty() },
+                // For untagged clients also project the main item into tag-client_name_key-index
+                // (PK=tagKey="{profileId}#", SK=tagClientNameKey) so that combined searchTerms + empty
+                // tags queries can find them. Mirrors secondaryItemAttributes for tagged items.
+                Pair(
+                    DatabaseClientsTable.tagClientNameKey.name,
+                    DatabaseClientsTable.tagClientNameKey.toAttrValue(
+                        DatabaseClientsTable.clientNameKeyFor(profileId, attributes.name)
+                    )
+                ).takeIf { attributes.tags.isNullOrEmpty() && attributes.name.isNotEmpty() },
             ).toMap(),
             null,
             // Override commonItem by adding configuration references for the main item only
             attributes.addConfigurationReferencesTo(commonItem)
         )
 
-        val currentTags = DatabaseClientsTable.tags.optionalFrom(currentMainItem) as List<String>?
-        val newTags: List<String>? = attributes.tags
-        val commonTagCount = Integer.min(
-            currentTags?.size ?: 0,
-            newTags?.size ?: 0
-        )
+        // Tags are conceptually a set: order in the `tags` list is preserved on the main item
+        // but each tag maps to one secondary item identified by (profileId, clientId#tag).
+        // Diff the current and new tag sets and emit one transaction operation per affected tag,
+        // so each secondary item's primary key is touched at most once per transaction.
+        // The previous index-paired approach produced conflicting DELETE+PUT operations on the
+        // same primary key when the new tag list reordered an existing tag (e.g. inserting at
+        // the head), which DynamoDB rejects with "multiple operations on one item".
+        val currentTags = (DatabaseClientsTable.tags.optionalFrom(currentMainItem) as List<String>?)
+            .orEmpty()
+            .toSet()
+        val newTags = attributes.tags.orEmpty().toSet()
+        val tagsToKeep = currentTags.intersect(newTags)
+        val tagsToRemove = currentTags - newTags
+        val tagsToAdd = newTags - currentTags
+        val currentClientId = DatabaseClientsTable.clientIdKey.from(currentMainItem)
 
-        // 1. Update secondary items for the first commonTagCount tags
-        var index = 0
-        newTags?.subList(0, commonTagCount)?.forEach { newTag ->
-            // Secondary item's clientIdKey based on clientId and tag with same index as the new one
-            val secondaryClientIdKey = DatabaseClientsTable.clientIdKeyFor(
-                DatabaseClientsTable.clientIdKey.from(currentMainItem),
-                currentTags!!.elementAt(index++)
-            )
-
-            // Update secondary item for newTag
+        // 1. Refresh secondary items for tags present in both current and new sets.
+        // If the clientId itself is being renamed the secondary key changes too (e.g. id1#tagA -> id2#tagA),
+        // which `handleUniqueAttribute` handles as a delete-then-insert pair on disjoint primary keys.
+        tagsToKeep.forEach { tag ->
+            val beforeKey = DatabaseClientsTable.clientIdKeyFor(currentClientId, tag)
+            val afterKey = DatabaseClientsTable.clientIdKeyFor(attributes.clientId, tag)
             updateBuilder.handleUniqueAttribute(
                 DatabaseClientsTable.clientIdKey,
-                before = secondaryClientIdKey,
-                // New clientIdKey based on clientId and new tag
-                after = DatabaseClientsTable.clientIdKeyFor(attributes.clientId, newTag),
-                additionalAttributes = mapOf(
-                    // Add composite tagKey as PK for tag-based GSIs
-                    Pair(
-                        DatabaseClientsTable.tagKey.name,
-                        DatabaseClientsTable.tagKey.toAttrValue(
-                            DatabaseClientsTable.tagKeyFor(profileId, newTag)
-                        )
-                    )
+                before = beforeKey,
+                after = afterKey,
+                additionalAttributes = secondaryItemAttributes(
+                    profileId, attributes.clientId, tag, attributes.name
                 ),
-                // Override condition now based on secondaryClientIdKey
-                versionAndClientIdKeyConditionExpression(currentVersion, secondaryClientIdKey),
+                versionAndClientIdKeyConditionExpression(currentVersion, beforeKey),
             )
         }
 
-        // 2. Delete secondary items if additional tags in current item
-        currentTags?.subList(commonTagCount, currentTags.size)?.forEach { currentTag ->
-            // Secondary item's clientIdKey based on clientId and current tag
-            val secondaryClientIdKey = DatabaseClientsTable.clientIdKeyFor(
-                DatabaseClientsTable.clientIdKey.from(currentMainItem),
-                currentTag
-            )
-
-            // Delete secondary item for currentTag
+        // 2. Delete secondary items for tags that were removed.
+        tagsToRemove.forEach { tag ->
+            val beforeKey = DatabaseClientsTable.clientIdKeyFor(currentClientId, tag)
             updateBuilder.handleUniqueAttribute(
                 DatabaseClientsTable.clientIdKey,
-                before = secondaryClientIdKey,
+                before = beforeKey,
                 after = null,
                 additionalAttributes = mapOf(),
-                versionAndClientIdKeyConditionExpression(currentVersion, secondaryClientIdKey),
+                versionAndClientIdKeyConditionExpression(currentVersion, beforeKey),
             )
         }
 
-        // 3. Create secondary items if additional new tags
-        newTags?.subList(commonTagCount, newTags.size)?.forEach { newTag ->
-            // Secondary item's clientIdKey based on clientId and new tag
-            val secondaryClientIdKey = DatabaseClientsTable.clientIdKeyFor(
-                DatabaseClientsTable.clientIdKey.from(currentMainItem),
-                newTag
-            )
-
-            // Create secondary item for newTag
+        // 3. Create secondary items for newly added tags.
+        tagsToAdd.forEach { tag ->
+            val afterKey = DatabaseClientsTable.clientIdKeyFor(attributes.clientId, tag)
             updateBuilder.handleUniqueAttribute(
                 DatabaseClientsTable.clientIdKey,
                 before = null,
-                after = secondaryClientIdKey,
-                additionalAttributes = mapOf(
-                    // Add composite tagKey as PK for tag-based GSIs
-                    Pair(
-                        DatabaseClientsTable.tagKey.name,
-                        DatabaseClientsTable.tagKey.toAttrValue(
-                            DatabaseClientsTable.tagKeyFor(profileId, newTag)
-                        )
-                    )
-                )
+                after = afterKey,
+                additionalAttributes = secondaryItemAttributes(
+                    profileId, attributes.clientId, tag, attributes.name
+                ),
             )
         }
 
@@ -770,6 +778,25 @@ class DynamoDBDatabaseClientDataAccessProvider(
                     DatabaseClientsTable.clientNameKey, Eq,
                     DatabaseClientsTable.clientNameKeyFor(profileId, it)
                 )
+            } else if (partitionKeyCondition.attribute == DatabaseClientsTable.tagKey) {
+                // Combined tags + clientName filtering. clientName cannot be both the sort key of
+                // tag-client_name-index AND in the filter expression, so route the query through
+                // tag-client_name_key-index instead (PK=tagKey, SK=tagClientNameKey). clientName is
+                // not a key in that index and can safely appear in the filter expression. The sort
+                // resolution below will respect this override.
+                // This index is optional (added in 11.3); throw if not present so callers get a clear error.
+                val featureId = DynamoDBSecondaryIndexFeatureCheck.buildFeatureId(
+                    tableName(), DatabaseClientsTable.tagClientNameKeyIndex
+                )
+                if (!_dynamoDBClient.supportsFeatureWithRefresh(featureId)) {
+                    throw UnsupportedOperationException(
+                        "Combined clientName and tags filtering requires the " +
+                                "${DatabaseClientsTable.tagClientNameKeyIndex.name} index. " +
+                                "Apply the DynamoDB 11.3 upgrade scripts to enable this feature."
+                    )
+                }
+                sortIndexAttribute = DatabaseClientsTable.tagClientNameKey
+                addToFilterExpression(clientNameAttributeExpression)
             } else if (sortIndexAttribute == null) {
                 sortIndexAttribute = clientNameAttribute
                 sortKeyCondition = QueryPlan.RangeCondition.Binary(clientNameAttributeExpression)
@@ -787,12 +814,33 @@ class DynamoDBDatabaseClientDataAccessProvider(
 
         // resolve partition key
         partitionKeyCondition = partitionKeyCondition ?: BinaryAttributeExpression(profileIdAttribute, Eq, profileId)
+
         // if no sorting is present take the default which is by client name
         sortIndexAttribute = (sortIndexAttribute ?: DatabaseClientsTable.clientName).let {
             // if sorting is by client name and partition key is profile_id the sorting key is clientNameKey
             // consult the Use-Case table
             if (it == DatabaseClientsTable.clientName && partitionKeyCondition!!.attribute == profileIdAttribute) {
                 return@let DatabaseClientsTable.clientNameKey
+            } else if (it == DatabaseClientsTable.clientName
+                && partitionKeyCondition!!.attribute == DatabaseClientsTable.tagKey
+                && filters?.searchTermsFilter != null) {
+                // When tags set the partition key and searchTerms are also present, clientName would
+                // end up as both the sort key of tagClientNameIndex and in the filter expression
+                // (searching by name CONTAINS). DynamoDB forbids using primary key attributes in filter
+                // expressions, so use tagClientNameKeyIndex (PK=tagKey, SK=tagClientNameKey) instead —
+                // clientName is not a key in that index and can safely appear in the filter expression.
+                // This index is optional (added in 11.3); throw if not present so callers get a clear error.
+                val featureId = DynamoDBSecondaryIndexFeatureCheck.buildFeatureId(
+                    tableName(), DatabaseClientsTable.tagClientNameKeyIndex
+                )
+                if (!_dynamoDBClient.supportsFeatureWithRefresh(featureId)) {
+                    throw UnsupportedOperationException(
+                        "Combined searchTerms and tags filtering requires the " +
+                                "${DatabaseClientsTable.tagClientNameKeyIndex.name} index. " +
+                                "Apply the DynamoDB 11.3 upgrade scripts to enable this feature."
+                    )
+                }
+                return@let DatabaseClientsTable.tagClientNameKey
             } else {
                 it
             }
@@ -951,6 +999,43 @@ class DynamoDBDatabaseClientDataAccessProvider(
         )
     }
 
+    /**
+     * Returns the secondary-item-specific attributes for a (clientId, tag) pair: the composite
+     * [DatabaseClientsTable.clientIdKey] sort key, the [DatabaseClientsTable.tagKey] used by tag-based GSIs,
+     * and the [DatabaseClientsTable.tagClientNameKey] used by `tag-client_name_key-index` (combined tag+name
+     * filtering). `tagClientNameKey` is intentionally a separate attribute from `clientNameKey` so that
+     * secondary items do not leak into `lsi-client_name-index`, which would duplicate clients when listing
+     * by profile. It is only set when the client has a non-empty name, since the value would otherwise be
+     * useless as a sort key.
+     */
+    private fun secondaryItemAttributes(
+        profileId: String,
+        clientId: String,
+        tag: String,
+        clientName: String?,
+    ): Map<String, AttributeValue> = listOfNotNull(
+        Pair(
+            DatabaseClientsTable.clientIdKey.name,
+            DatabaseClientsTable.clientIdKey.toAttrValue(
+                DatabaseClientsTable.clientIdKeyFor(clientId, tag)
+            )
+        ),
+        Pair(
+            DatabaseClientsTable.tagKey.name,
+            DatabaseClientsTable.tagKey.toAttrValue(
+                DatabaseClientsTable.tagKeyFor(profileId, tag)
+            )
+        ),
+        clientName?.takeIf { it.isNotEmpty() }?.let { name ->
+            Pair(
+                DatabaseClientsTable.tagClientNameKey.name,
+                DatabaseClientsTable.tagClientNameKey.toAttrValue(
+                    DatabaseClientsTable.clientNameKeyFor(profileId, name)
+                )
+            )
+        },
+    ).toMap()
+
     private fun versionAndClientIdKeyConditionExpression(version: Long, clientIdKey: String) = object : Expression(
         _conditionExpressionBuilder
     ) {
@@ -1089,6 +1174,18 @@ class DynamoDBDatabaseClientDataAccessProvider(
         ).addToNullable(
             item,
             (method as? ClientAuthenticationVerifier.CredentialManager)?.credentialManagerId
+        )
+
+        ListStringAttribute(
+            if (isPrimary) {
+                PRIMARY_WORKLOAD_IDENTITY_TRUSTED_ISSUER_IDS
+            } else {
+                SECONDARY_WORKLOAD_IDENTITY_TRUSTED_ISSUER_IDS
+            }
+        ).addToNullable(
+            item,
+            (method as? ClientAuthenticationVerifier.WorkloadIdentityFederationVerifier)?.workloadIdentityFederation
+                ?.jwtAssertion?.identities?.mapNotNull { it.trustedIssuer }?.distinct()
         )
     }
 }

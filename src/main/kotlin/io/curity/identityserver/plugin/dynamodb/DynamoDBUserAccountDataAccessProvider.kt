@@ -290,9 +290,15 @@ class DynamoDBUserAccountDataAccessProvider(
         keyValue: String,
         attributesEnumeration: ResourceQuery.AttributesEnumeration?
     ): ResourceAttributes<*>? {
+        val itemKey = try {
+            AccountsTable.keyFrom(key, _tenantId, keyValue)
+        } catch (_: KeyValueTooLargeException) {
+            _logger.debug("Rejecting oversized key value, treating as not found")
+            return null
+        }
         val requestBuilder = GetItemRequest.builder()
             .tableName(tableName)
-            .key(AccountsTable.keyFrom(key, _tenantId, keyValue))
+            .key(itemKey)
             .consistentRead(true)
 
         val request = requestBuilder.build()
@@ -872,7 +878,8 @@ class DynamoDBUserAccountDataAccessProvider(
             .key(AccountsTable.keyFrom(AccountsTable.userName, _tenantId, username))
             .projectionExpression(
                 "${AccountsTable.accountId.name}, ${AccountsTable.userName.name}, " +
-                        "${AccountsTable.password.name}, ${AccountsTable.credentialAttributes.name}, ${AccountsTable.active.name}"
+                        "${AccountsTable.password.name}, ${AccountsTable.credentialAttributes.name}, " +
+                        "${AccountsTable.active.name}, ${AccountsTable.updated.name}"
             )
             .build()
 
@@ -901,7 +908,8 @@ class DynamoDBUserAccountDataAccessProvider(
                 Attribute.of("userName", AccountsTable.userName.optionalFrom(item))
             )
         )
-        return GetResult(outputSubjectAttributes, credentialAttributes, passwordData)
+        val updated = AccountsTable.updated.optionalFrom(item)?.let { Instant.ofEpochSecond(it) }
+        return GetResult(outputSubjectAttributes, credentialAttributes, passwordData, updated)
     }
 
     override fun delete(subjectAttributes: SubjectAttributes): Boolean {
@@ -1007,7 +1015,7 @@ class DynamoDBUserAccountDataAccessProvider(
     ): AccountAttributes? {
         val request = GetItemRequest.builder()
             .tableName(LinksTable.name(_configuration))
-            .key(mapOf(LinksTable.pk.toNameValuePair(_tenantId, foreignAccountId, foreignDomainName)))
+            .key(primaryKeyOf(LinksTable.pk.toNameValuePair(_tenantId, foreignAccountId, foreignDomainName)))
             .consistentRead(true)
             .build()
 
@@ -1040,7 +1048,7 @@ class DynamoDBUserAccountDataAccessProvider(
     ): Boolean {
         val request = DeleteItemRequest.builder()
             .tableName(LinksTable.name(_configuration))
-            .key(mapOf(LinksTable.pk.toNameValuePair(_tenantId, foreignAccountId, foreignDomainName)))
+            .key(primaryKeyOf(LinksTable.pk.toNameValuePair(_tenantId, foreignAccountId, foreignDomainName)))
             .conditionExpression(
                 "${LinksTable.localAccountId.name} = ${LinksTable.localAccountId.colonName} AND "
                         + "${LinksTable.linkingAccountManager.name} = ${LinksTable.linkingAccountManager.colonName}"
@@ -1444,9 +1452,8 @@ class DynamoDBUserAccountDataAccessProvider(
 
         fun keyFromAccountId(accountIdValue: String, tenantId: TenantId) = keyFrom(accountId, tenantId, accountIdValue)
 
-        fun keyFrom(uniqueAttribute: TenantAwareUniqueAttribute, tenantId: TenantId, value: String) = mapOf(
-            pk.name to pk.toAttrValue(uniqueAttribute.uniquenessValueFrom(tenantId, value))
-        )
+        fun keyFrom(uniqueAttribute: TenantAwareUniqueAttribute, tenantId: TenantId, value: String) =
+            primaryKeyOf(pk.name to pk.toAttrValue(uniqueAttribute.uniquenessValueFrom(tenantId, value)))
 
         val queryCapabilities = TableQueryCapabilities(
             indexes = buildList {
